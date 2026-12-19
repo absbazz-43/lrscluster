@@ -1,0 +1,6 @@
+^README\.Rmd$
+^\.github$
+^inst/benchmarks/results$
+^lrs_study$
+^.*\.Rproj$
+^\.Rproj\.user$

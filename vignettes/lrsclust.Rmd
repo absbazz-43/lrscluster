@@ -1,0 +1,84 @@
+---
+title: "Getting started with lrsclust"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with lrsclust}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6, fig.height = 4)
+library(lrsclust)
+```
+
+## Idea
+
+`lrsclust` grows `k` clusters by recursive hyperplane cuts. Each cut maximises the
+reduction in within-cluster variance, so with the default settings it targets the same
+objective as k-means but needs no random initialisation in two dimensions, and returns
+explicit linear rules that classify new points.
+
+## A first fit
+
+```{r fit}
+set.seed(1)
+d <- simulate_clusters("overlap", n = 200, p = 2, k = 4)
+fit <- lrs(d$x, k = 4, min_size = 3)
+fit
+evaluate_clustering(d$x, fit$cluster, d$truth)
+```
+
+```{r plot}
+plot_recursive_linear(fit, d$x, d$truth)
+```
+
+## New observations
+
+```{r predict}
+predict(fit, d$x[1:6, ])
+```
+
+## Gap-separated clusters
+
+Variance-based cuts are drawn to the long axis of elongated data. A positive
+`margin_weight` rewards balanced cuts through empty gaps.
+
+```{r bands}
+set.seed(2)
+b <- simulate_clusters("bands", n = 150, p = 2, k = 3)
+plain <- lrs(b$x, k = 3, min_size = 3)
+gap   <- lrs(b$x, k = 3, min_size = 3, margin_weight = 10)
+c(plain = adjusted_rand(b$truth, plain$cluster),
+  margin_weight_10 = adjusted_rand(b$truth, gap$cluster))
+```
+
+The margin term trades within-cluster variance for gap structure: leave
+`margin_weight = 0` for data whose clusters are separated by density rather than by
+gaps (compare `fit$tot.withinss`).
+
+## SVM refinement and sparse cuts
+
+```{r svm, eval = requireNamespace("e1071", quietly = TRUE)}
+fit_svm <- lrs(d$x, k = 4, min_size = 3, svm = TRUE)
+c(plain = fit$tot.withinss, svm = fit_svm$tot.withinss)
+```
+
+`sparse = TRUE` makes each cut use as few features as possible, which helps
+interpretability and, in the benchmarks, robustness to many noise features.
+
+## Choosing k
+
+```{r selectk}
+set.seed(3)
+d4 <- simulate_clusters("separated", n = 200, p = 2, k = 4)
+sel <- select_k(d4$x, k_max = 7, criterion = "silhouette", min_size = 3)
+sel$k
+```
+
+## Parallel hyperplanes
+
+```{r parallel}
+pf <- lrs_parallel(b$x, k = 3, min_size = 3, margin_weight = 10)
+pf
+```

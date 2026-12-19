@@ -1,0 +1,18 @@
+Package: lrsclust
+Type: Package
+Title: Clustering by Linear Recursive Splitting
+Version: 0.1.0
+Authors@R: person("First", "Last", email = "you@example.com", role = c("aut", "cre"))
+Description: Clusters data by recursively splitting it with hyperplanes chosen to
+    reduce within-cluster variance, with optional margin-aware scoring, support
+    vector machine boundary refinement and sparse splits. Provides deterministic
+    low-dimensional fits, out-of-sample prediction through explicit linear rules,
+    clustering quality metrics and simulation scenarios for benchmarking.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.0.0)
+Imports: stats, graphics
+Suggests: e1071, testthat (>= 3.0.0), knitr, rmarkdown
+Config/testthat/edition: 3
+VignetteBuilder: knitr
+Config/roxygen2/version: 8.1.2
