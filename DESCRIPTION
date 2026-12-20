@@ -15,4 +15,4 @@ Imports: stats, graphics
 Suggests: e1071, testthat (>= 3.0.0), knitr, rmarkdown
 Config/testthat/edition: 3
 VignetteBuilder: knitr
-Config/roxygen2/version: 8.1.2
+RoxygenNote: 7.3.1

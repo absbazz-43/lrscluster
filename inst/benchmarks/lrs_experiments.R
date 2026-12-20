@@ -27,6 +27,9 @@ gen_data <- simulate_clusters   # data generator now lives in the package
 
 has_svm <- function() requireNamespace("e1071", quietly = TRUE)
 
+# Hook for external competitors; replaced when external_methods.R is sourced.
+if (!exists("fit_external")) fit_external <- function(name, x, k, ...) NULL
+
 default_methods <- function() {
   c("LRS", if (has_svm()) "LRS_SVM", "LRS_margin", "LRS_sparse",
     if (has_svm()) "LRS_full", "LRS_parallel", "LRS_parallel_margin", "LRS_Lloyd",
@@ -124,13 +127,17 @@ fit_method <- function(name, x, k, starts = 10L, lrs_args = list(), stop_on_erro
         }))
         center_wrap(cl, ctr)
       },
-      NULL)
+      fit_external(name, x, k))
   }), error = function(e) {
     if (stop_on_error) stop(e)
     .lrs_env$errors[[name]] <- conditionMessage(e)
     NULL
   })
-  if (!is.null(out)) out$seconds <- proc.time()[["elapsed"]] - t0
+  if (!is.null(out)) {
+    out$seconds <- proc.time()[["elapsed"]] - t0
+  } else if (is.null(.lrs_env$errors[[name]])) {
+    .lrs_env$errors[[name]] <- "returned NULL (unknown method name, missing package or no valid fit)"
+  }
   out
 }
 
@@ -149,14 +156,15 @@ evaluate_methods <- function(data, methods, starts, lrs_args, train_frac = 0.5) 
       return(data.frame(method = m, achieved_k = NA_integer_, within_ss = NA_real_,
                         silhouette = NA_real_, davies_bouldin = NA_real_, ari = NA_real_,
                         nmi = NA_real_, test_ari = NA_real_, seconds = NA_real_,
-                        signal_weight = NA_real_))
+                        signal_weight = NA_real_, noise_frac = NA_real_))
     }
     ev <- evaluate_clustering(xtr, fit$cluster, ytr)
     test_ari <- tryCatch(adjusted_rand(yte, fit$predict(xte)), error = function(e) NA_real_)
     data.frame(method = m, achieved_k = ev$k, within_ss = ev$within_ss,
                silhouette = ev$silhouette, davies_bouldin = ev$davies_bouldin,
                ari = ev$ari, nmi = ev$nmi, test_ari = test_ari, seconds = fit$seconds,
-               signal_weight = if (is.null(fit$signal_weight)) NA_real_ else fit$signal_weight)
+               signal_weight = if (is.null(fit$signal_weight)) NA_real_ else fit$signal_weight,
+               noise_frac = if (is.null(fit$noise_frac)) NA_real_ else fit$noise_frac)
   })
   res <- do.call(rbind, rows)
   best <- suppressWarnings(min(res$within_ss, na.rm = TRUE))
@@ -491,11 +499,11 @@ plot_scenario_gallery <- function(file, k = 4L, n = 200L) {
 
 # Run every method once on a small dataset and print the real error, if any.
 # Use this whenever check_methods_worked() reports failures.
-diagnose_methods <- function(k = 3L) {
+diagnose_methods <- function(k = 3L, methods = default_methods()) {
   set.seed(1)
   d <- gen_data("separated", 120L, 2L, k)
   cat("kmeans_ok defined (fixed code loaded):", exists("kmeans_ok"), "\n")
-  for (m in default_methods()) {
+  for (m in methods) {
     msg <- tryCatch({
       fit <- fit_method(m, d$x, d$k, 10L, list(min_size = 3L), stop_on_error = TRUE)
       if (is.null(fit)) "returned NULL (no valid result)"

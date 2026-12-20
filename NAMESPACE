@@ -5,7 +5,11 @@ S3method(predict,lrs_parallel)
 S3method(predict,recursive_linear)
 S3method(print,lrs_parallel)
 S3method(print,recursive_linear)
+S3method(summary,recursive_linear)
 export(adjusted_rand)
+export(lrs_report)
+export(explain_splits)
+export(cluster_profile)
 export(cluster_assignments)
 export(davies_bouldin)
 export(evaluate_clustering)
@@ -22,19 +26,16 @@ export(plot_recursive_linear)
 export(refine_with_kmeans)
 export(select_k)
 export(simulate_clusters)
+export(simulate_design)
 export(split_coefficients)
 export(within_ss)
-importFrom(graphics,
-  legend,
-  lines,
-  plot,
-  points
-)
-importFrom(stats,
-  dist,
-  kmeans,
-  predict,
-  rnorm,
-  runif,
-  sd
-)
+importFrom(graphics,legend)
+importFrom(graphics,lines)
+importFrom(graphics,plot)
+importFrom(graphics,points)
+importFrom(stats,dist)
+importFrom(stats,kmeans)
+importFrom(stats,predict)
+importFrom(stats,rnorm)
+importFrom(stats,runif)
+importFrom(stats,sd)

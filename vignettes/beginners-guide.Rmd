@@ -1,0 +1,235 @@
+---
+title: "Beginner's guide: from data to clusters with lrsclust"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Beginner's guide: from data to clusters with lrsclust}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6, fig.height = 4)
+library(lrsclust)
+set.seed(2026)
+```
+
+This guide takes you through a complete analysis, step by step. You do not need to know how the
+method works inside. If you can load a table into R, you can follow it.
+
+**The idea in one sentence.** `lrsclust` splits your data into groups by repeatedly drawing a
+straight line (a hyperplane when there are more than two columns) that separates it into two
+parts as cleanly as possible. After `k - 1` cuts you have `k` clusters, and the cuts are
+written down as **rules**, so you can explain *why* a row is in a cluster and sort new rows
+into the same clusters.
+
+## The workflow
+
+1. Look at and clean the data
+2. Choose the number of clusters `k`
+3. Fit the model
+4. Understand the clusters (rules and profile)
+5. Check the quality
+6. Use the model on new rows
+
+## Example 1: the iris flowers
+
+We use `iris` because it comes with R and because we know the true species, so we can check
+our answer. Real data usually has **no** known labels, which is shown in Example 2.
+
+### Step 1: look at the data
+
+```{r data}
+x <- iris[, 1:4]          # use numeric columns only
+str(x)
+anyNA(x)                  # must be FALSE: remove or fix missing values first
+```
+
+If `anyNA(x)` is `TRUE`, remove those rows with `x <- na.omit(x)`.
+
+Columns can have very different scales (for example age in years and income in dollars), and
+the column with the biggest numbers would dominate. Standardising puts every column on the same
+scale, so we ask for it with `standardize = TRUE` below.
+
+### Step 2: choose the number of clusters
+
+```{r selectk}
+z <- scale(x)                                       # standardised copy, used only for choosing k
+sel <- select_k(z, k_max = 6, criterion = "silhouette", min_size = 3)
+sel$k
+sel$table
+```
+
+The **silhouette** score (between -1 and 1) says how well rows fit their own cluster compared
+with the nearest other cluster; the `k` with the highest value is chosen. Larger is better,
+and values above about 0.5 suggest a clear structure.
+
+There is a second criterion, the **gap statistic**. It is slower and can answer `k = 1`
+("no clusters here"):
+
+```{r gap}
+sel_gap <- select_k(z, k_max = 6, criterion = "gap", B = 10, min_size = 3)
+sel_gap$k
+```
+
+The two answers may differ. Neither is "the truth": use them as guidance, and prefer the number
+that also makes sense for your problem. For iris both methods often prefer 2 clusters, because
+two species overlap; we know there are 3 species, so we continue with `k = 3`.
+
+### Step 3: fit the model
+
+```{r fit}
+fit <- lrs(x, k = 3, min_size = 3, standardize = TRUE)
+fit
+```
+
+* `min_size = 3` means every cut must leave at least 3 rows on each side. It stops the method
+  from cutting off single outliers. A good value is about 1-2% of the number of rows.
+* The fit contains `fit$cluster` (the label of every row), `fit$centers`, and the rules.
+
+### Step 4: understand the clusters
+
+**Rules.** Each split is a rule written with your own column names:
+
+```{r rules}
+summary(fit)
+explain_splits(fit)
+```
+
+Read a rule like `0.8*Petal.Length + 0.6*Petal.Width <= 4.9` as: rows where this number is at
+most 4.9 go to the *left* part, all others to the right.
+
+**Profile.** What makes each cluster special? The table below shows, for every cluster, how
+many standard deviations each feature lies above (+) or below (-) the average of all data:
+
+```{r profile}
+cluster_profile(fit, x, type = "standardized")   # what makes each cluster distinctive
+cluster_profile(fit, x, type = "means")          # the plain averages
+```
+
+**Picture.** A plot is possible for two columns:
+
+```{r plot}
+fit2 <- lrs(iris[, 3:4], k = 3, min_size = 3)
+plot_recursive_linear(fit2, iris[, 3:4], truth = as.integer(iris$Species))
+```
+
+The dashed lines are the cuts, the crosses are the cluster centres, and the symbols show the
+true species.
+
+### Step 5: check the quality
+
+```{r quality}
+evaluate_clustering(scale(x), fit$cluster, truth = as.integer(iris$Species))
+```
+
+* `between_ratio`: share of the variance explained by the clusters (higher is better).
+* `silhouette`: above 0.5 is good, below 0.25 means a weak structure.
+* `davies_bouldin`: lower is better.
+* `ari` and `nmi`: agreement with the true labels (1 = perfect, 0 = chance). **Only available
+  when you know the truth**, which is rare in practice.
+
+It is wise to compare with the standard method:
+
+```{r kmeans}
+km <- kmeans(scale(x), centers = 3, nstart = 25)
+c(LRS = adjusted_rand(iris$Species, fit$cluster),
+  kmeans = adjusted_rand(iris$Species, km$cluster))
+```
+
+For ordinary round clusters the two give similar answers; `lrsclust` is not "better" there.
+Its advantages are the explicit rules, no random starting points in two dimensions, and the options
+shown in Example 3.
+
+### Step 6: use the model on new rows
+
+```{r predict}
+new_rows <- data.frame(Sepal.Length = c(5.0, 6.5), Sepal.Width = c(3.4, 3.0),
+                       Petal.Length = c(1.5, 5.2), Petal.Width = c(0.2, 2.0))
+predict(fit, new_rows)
+```
+
+The new data must have the same columns in the same order. Because the model was fitted with
+`standardize = TRUE`, it remembers how to rescale new rows.
+
+### The shortcut
+
+Everything above in one call:
+
+```{r report}
+res <- lrs_report(iris[, 1:4], k = 3, truth = as.integer(iris$Species))
+```
+
+Leave `k` out and it chooses `k` for you (`lrs_report(iris[, 1:4])`). The result is a list
+(`res$fit`, `res$rules`, `res$profile`, `res$metrics`).
+
+## Example 2: data without labels (US states)
+
+`USArrests` has crime figures per US state. There is no "right answer", so the questions are:
+does a structure exist, and can we describe the groups?
+
+```{r usarrests}
+us_res <- lrs_report(USArrests, k_max = 6)
+```
+
+How to read the output: first look at the `silhouette` in the quality table. If it is low
+(below about 0.3), say so honestly: the groups are a convenient summary, not clearly separated types. Then
+read the profile: a cluster with large positive numbers for `Murder` and `Assault` is the
+"high-crime" group, and so on. Name the groups yourself from this table.
+
+## Example 3: clusters separated by empty gaps
+
+Imagine three long, thin stripes of points. Variance-based methods, including k-means, cut
+across the long direction. The options below look for the empty gaps instead.
+
+```{r bands}
+b <- simulate_clusters("bands", n = 150, p = 2, k = 3)
+km_b <- kmeans(b$x, 3, nstart = 25)
+plain <- lrs(b$x, k = 3, min_size = 3)                       # variance only
+gap   <- lrs(b$x, k = 3, min_size = 3, margin_weight = 10)   # rewards empty gaps
+par3  <- lrs_parallel(b$x, k = 3, min_size = 3, margin_weight = 10)  # parallel cuts
+round(c(kmeans = adjusted_rand(b$truth, km_b$cluster),
+        LRS = adjusted_rand(b$truth, plain$cluster),
+        LRS_margin = adjusted_rand(b$truth, gap$cluster),
+        parallel = adjusted_rand(b$truth, par3$cluster)), 3)
+```
+
+```{r bandsplot}
+plot_recursive_linear(gap, b$x, truth = b$truth, main = "margin_weight = 10")
+```
+
+**Use `margin_weight` only when you expect gaps.** On ordinary data it makes clusters less
+compact: compare `fit$tot.withinss` with and without it.
+
+Two other options: `lrs_parallel()` places cuts that are all parallel and solves their position
+exactly, which suits data arranged in layers or bands. `svm = TRUE` refits each cut as a
+widest-margin boundary, which can classify new rows more reliably; it needs the package
+`e1071`.
+
+## Which option should I use?
+
+| Your situation | Use |
+|---|---|
+| Round-ish groups, you want rules and a quick answer | `lrs(x, k, standardize = TRUE)` |
+| You do not know `k` | `select_k()` or `lrs_report(x)` |
+| New rows must be assigned reliably | add `svm = TRUE`, then `predict()` |
+| Groups are separated by empty gaps, or are long and thin | `margin_weight = 3` to `10`, or `lrs_parallel()` |
+| Many columns, most of them noise | `sparse = TRUE` (each cut uses few columns) |
+| Very large data (many thousands of rows) | work on a random sample first |
+
+## Troubleshooting
+
+| Message or problem | What to do |
+|---|---|
+| `x contains NA/NaN/Inf` | Remove or fill missing values: `x <- na.omit(x)` |
+| `Ignoring non-numeric columns` | Fine; text and factor columns are skipped. Recode them yourself if they matter. |
+| `Requested k clusters, but only ... feasible` | Lower `k` or `min_size` |
+| Results change between runs (3+ columns) | Candidate directions include random ones: call `set.seed(123)` first |
+| One tiny cluster appears | Probably outliers: increase `min_size` |
+| `k * min_size cannot exceed the number of observations` | Lower `min_size` or `k` |
+| Slow on large data | Fit a random sample of rows, then `predict()` the rest |
+
+## Reporting your results
+
+Always report: the number of rows and columns, whether you standardised, how `k` was chosen,
+`min_size`, the quality table, and the rules. If you have a random component (3+ columns), report
+the `set.seed()` value.

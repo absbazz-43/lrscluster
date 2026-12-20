@@ -31,6 +31,13 @@ Findings from the development runs (small repetitions, to be confirmed):
   k-means fail, at some cost in within-cluster variance on data without gaps.
 * `sparse = TRUE` degraded more slowly than k-means++ as noise features were added.
 
+## Learn it step by step
+
+* `vignette("beginners-guide", package = "lrsclust")`: a full walk-through from data to clusters.
+* `inst/examples/beginner_workflow.R`: the same workflow as one script to copy and run.
+* `lrs_report(x)`: one call that chooses k, fits, explains the rules and checks quality.
+* `inst/benchmarks/analyze_study.R`: plain-language summaries of the benchmark output.
+
 ## Further tools
 
 * `select_k()` chooses the number of clusters (gap statistic or silhouette) from ONE LRS fit,
