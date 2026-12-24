@@ -1,9 +1,7 @@
 # =============================================================================
 # ONE-FILE comparison of LRS with established clustering methods.
-# Needs only the lrsclust package (load_all or library) plus any of the optional packages.
-#
-#   devtools::load_all("path/to/lrsclust")
-#   source("path/to/lrsclust/inst/benchmarks/compare_all.R")
+#   source("load_lrs.R")
+#   source("load_studies.R")
 #   smoke_test()                           # every method must say OK (or shows its real error)
 #   out <- compare_all(quick = TRUE)       # minutes;  quick = FALSE for the full study
 #
@@ -22,7 +20,7 @@
 # the number of clusters is closest to k (labels are never used); noise points are given the
 # label of the nearest clustered point and the noise share is reported.
 # =============================================================================
-if (!"package:lrsclust" %in% search()) library(lrsclust)
+if (!exists("lrs")) stop("Run source('load_lrs.R') first.")
 
 # ---- helpers ---------------------------------------------------------------
 nearest_center <- function(newx, centers) {
@@ -85,18 +83,18 @@ density_result <- function(x, cl) { a <- assign_noise(x, cl); knn_wrap(x, a$clus
 cmp_methods <- function(include_kmodes = FALSE) {
   m <- list(
     LRS = list(family = "LRS", pkgs = character(),
-      fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L))),
+               fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L))),
     LRS_Lloyd = list(family = "LRS", pkgs = character(), fit = function(x, k) {
       f <- fit_recursive_linear(x, k, min_size = 3L)
       km <- refine_with_kmeans(f, x)
       if (is.null(km)) lrs_wrap(f) else center_wrap(km$cluster, km$centers)
     }),
     LRS_margin = list(family = "LRS", pkgs = character(),
-      fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L, margin_weight = 10))),
+                      fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L, margin_weight = 10))),
     LRS_sparse = list(family = "LRS", pkgs = character(),
-      fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L, sparse = TRUE))),
+                      fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L, sparse = TRUE))),
     LRS_SVM = list(family = "LRS", pkgs = "e1071",
-      fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L, svm = TRUE))),
+                   fit = function(x, k) lrs_wrap(fit_recursive_linear(x, k, min_size = 3L, svm = TRUE))),
     LRS_parallel = list(family = "LRS", pkgs = character(), fit = function(x, k) {
       f <- lrs_parallel(x, k, min_size = 3L, margin_weight = 10)
       list(cluster = f$cluster, predict = function(nx) predict(f, nx))
@@ -134,11 +132,11 @@ cmp_methods <- function(include_kmodes = FALSE) {
       cl <- cutree(hclust(dist(x), "ward.D2"), k = k); center_wrap(cl, means_of(x, cl))
     }),
     hclust_average = list(family = "hierarchical", pkgs = character(),
-      fit = function(x, k) knn_wrap(x, cutree(hclust(dist(x), "average"), k = k))),
+                          fit = function(x, k) knn_wrap(x, cutree(hclust(dist(x), "average"), k = k))),
     hclust_single = list(family = "hierarchical", pkgs = character(),
-      fit = function(x, k) knn_wrap(x, cutree(hclust(dist(x), "single"), k = k))),
+                         fit = function(x, k) knn_wrap(x, cutree(hclust(dist(x), "single"), k = k))),
     hclust_complete = list(family = "hierarchical", pkgs = character(),
-      fit = function(x, k) knn_wrap(x, cutree(hclust(dist(x), "complete"), k = k))),
+                           fit = function(x, k) knn_wrap(x, cutree(hclust(dist(x), "complete"), k = k))),
     mclust = list(family = "model-based", pkgs = "mclust", fit = function(x, k) {
       if (!"package:mclust" %in% search()) suppressPackageStartupMessages(library("mclust", character.only = TRUE))
       m <- mclust::Mclust(x, G = k, verbose = FALSE)
@@ -168,7 +166,7 @@ cmp_methods <- function(include_kmodes = FALSE) {
     need <- unique(unlist(lapply(m[!have], `[[`, "pkgs")))
     message("Skipped (package missing): ", paste(names(m)[!have], collapse = ", "),
             "\nInstall with: install.packages(c(", paste0('"', need[!vapply(need, requireNamespace,
-            logical(1L), quietly = TRUE)], '"', collapse = ", "), "))")
+                                                                            logical(1L), quietly = TRUE)], '"', collapse = ", "), "))")
   }
   m[have]
 }
@@ -176,7 +174,8 @@ cmp_methods <- function(include_kmodes = FALSE) {
 # ---- smoke test --------------------------------------------------------------
 # Runs every method on a small 2-D and a 10-D dataset and prints OK or the real error.
 smoke_test <- function(include_kmodes = FALSE, methods = cmp_methods(include_kmodes)) {
-  set.seed(1)
+  restore <- local_seed(1L)
+  on.exit(restore())
   datasets <- list(`2D` = simulate_clusters("separated", n = 120, p = 2, k = 3)$x,
                    `10D` = simulate_clusters("separated", n = 120, p = 10, k = 3)$x)
   status <- vapply(names(methods), function(nm) {
@@ -211,18 +210,39 @@ with_timeout <- function(expr, sec) {
 eval_split <- function(xtr, ytr, xte, yte, k, methods, err_env, timeout = Inf) {
   rows <- lapply(names(methods), function(nm) {
     t0 <- proc.time()[["elapsed"]]
+    issue <- NA_character_
+    record <- function(stage, msg) {
+      issue <<- paste(stage, msg, sep = " - ")
+      assign(nm, issue, envir = err_env)
+      NULL
+    }
     f <- tryCatch(suppressWarnings(with_timeout(methods[[nm]]$fit(xtr, k), timeout)),
-                  error = function(e) { assign(nm, conditionMessage(e), envir = err_env); NULL })
+                  error = function(e) record("fit", conditionMessage(e)))
     sec <- proc.time()[["elapsed"]] - t0
     blank <- data.frame(method = nm, family = methods[[nm]]$family, achieved_k = NA_integer_,
                         within_ss = NA_real_, silhouette = NA_real_, ari = NA_real_, nmi = NA_real_,
-                        test_ari = NA_real_, noise_frac = NA_real_, seconds = sec)
-    if (is.null(f)) return(blank)
-    ev <- tryCatch(evaluate_clustering(xtr, f$cluster, ytr), error = function(e) NULL)
-    if (is.null(ev)) return(blank)
-    blank$achieved_k <- ev$k; blank$within_ss <- ev$within_ss; blank$silhouette <- ev$silhouette
-    blank$ari <- ev$ari; blank$nmi <- ev$nmi
-    blank$test_ari <- tryCatch(adjusted_rand(yte, f$predict(xte)), error = function(e) NA_real_)
+                        test_ari = NA_real_, noise_frac = NA_real_, seconds = sec, error = issue)
+    if (is.null(f)) {
+      if (is.na(issue)) record("fit", "no fit returned")
+      blank$error <- issue
+      return(blank)
+    }
+    ev <- tryCatch(evaluate_clustering(xtr, f$cluster, ytr),
+                   error = function(e) record("metrics", conditionMessage(e)))
+    if (is.null(ev)) {
+      blank$error <- issue
+      return(blank)
+    }
+    blank$achieved_k <- ev$k
+    blank$within_ss <- ev$within_ss
+    blank$silhouette <- ev$silhouette
+    blank$ari <- ev$ari
+    blank$nmi <- ev$nmi
+    blank$test_ari <- tryCatch(adjusted_rand(yte, f$predict(xte)), error = function(e) {
+      record("prediction", conditionMessage(e))
+      NA_real_
+    })
+    blank$error <- issue
     if (!is.null(f$noise_frac)) blank$noise_frac <- f$noise_frac
     blank
   })
@@ -247,8 +267,8 @@ paired_vs <- function(res, focus, metric = "ari") {
       d <- w[ok, f] - w[ok, b]
       pv <- tryCatch(suppressWarnings(wilcox.test(d, exact = FALSE)$p.value), error = function(e) NA_real_)
       out[[length(out) + 1L]] <- data.frame(scenario = sc, metric = metric, focus = f, baseline = b,
-        n = sum(ok), mean_diff = round(mean(d), 3), wins = sum(d > 1e-9), ties = sum(abs(d) <= 1e-9),
-        losses = sum(d < -1e-9), p_value = pv)
+                                            n = sum(ok), mean_diff = round(mean(d), 3), wins = sum(d > 1e-9), ties = sum(abs(d) <= 1e-9),
+                                            losses = sum(d < -1e-9), p_value = pv)
     }
   }
   tab <- do.call(rbind, out)
@@ -271,9 +291,10 @@ compare_all <- function(quick = TRUE, output_dir = "lrs_comparison_all", seed = 
                         include_kmodes = FALSE, scenarios = NULL, p_values = NULL, k_values = NULL,
                         n = 240L, reps = NULL) {
   dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
-  set.seed(seed)
+  restore <- local_seed(seed)
+  on.exit(restore())
   if (is.null(scenarios)) scenarios <- if (quick) c("separated", "overlap", "elongated", "unequal_size", "bands", "moons", "rings")
-                                       else c("separated", "overlap", "weak", "unequal_size", "unequal_var", "elongated", "rotated", "bands", "moons", "rings")
+  else c("separated", "overlap", "weak", "unequal_size", "unequal_var", "elongated", "rotated", "bands", "moons", "rings")
   if (is.null(p_values)) p_values <- if (quick) c(2L, 10L) else c(2L, 10L, 50L)
   if (is.null(k_values)) k_values <- if (quick) c(3L, 4L) else c(3L, 4L, 6L)
   if (is.null(reps)) reps <- if (quick) 5L else 30L
@@ -302,7 +323,7 @@ compare_all <- function(quick = TRUE, output_dir = "lrs_comparison_all", seed = 
   res <- do.call(rbind, out)
   write.csv(res, file.path(output_dir, "comparison_all_results.csv"), row.names = FALSE, na = "")
 
-  failed <- is.na(res$within_ss) | (!is.na(res$achieved_k) & res$achieved_k < res$k)
+  failed <- !is.na(res$error) | is.na(res$within_ss) | (!is.na(res$achieved_k) & res$achieved_k < res$k)
   cat("\n=== Failure rate (no result, or fewer than k clusters) ===\n")
   print(round(sort(tapply(failed, res$method, mean), decreasing = TRUE), 2))
   errs <- unlist(as.list(err_env))
@@ -353,12 +374,12 @@ compare_real <- function(include_kmodes = FALSE, methods = cmp_methods(include_k
     ev <- lapply(seq_len(runs), function(i) tryCatch({
       f <- suppressWarnings(methods[[nm]]$fit(sets[[ds]]$x, sets[[ds]]$k))
       evaluate_clustering(sets[[ds]]$x, f$cluster, sets[[ds]]$truth)
-    }, error = function(e) NULL))
+    }, error = function(e) {warning(ds, " / ", nm, " - ", conditionMessage(e)); NULL}))
     ev <- do.call(rbind, ev[!vapply(ev, is.null, logical(1L))])
     if (is.null(ev)) next
     rows[[length(rows) + 1L]] <- data.frame(dataset = ds, method = nm, k_found = round(mean(ev$k), 1),
-      wss = mean(ev$within_ss), silhouette = mean(ev$silhouette),
-      ari = if ("ari" %in% names(ev)) mean(ev$ari) else NA_real_)
+                                            wss = mean(ev$within_ss), silhouette = mean(ev$silhouette),
+                                            ari = if ("ari" %in% names(ev)) mean(ev$ari) else NA_real_)
   }
   tab <- do.call(rbind, rows)
   print(tab, row.names = FALSE, digits = 3)

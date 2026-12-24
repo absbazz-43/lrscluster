@@ -1,0 +1,10 @@
+Verified fit counts, score ranges, independent means, paired LRS comparison and diagnostic coverage.
+1 logged failures. See study/results/issues.csv for details.
+Replayed 13 fits in condition 9 
+Replayed 13 fits in condition 35 
+Replayed 13 fits in condition 38 
+Replayed 13 fits in condition 39 
+Replayed 13 fits in condition 40 
+Replayed 13 fits in condition 41 
+Replayed 13 fits in condition 59 
+Replayed 2 fits in condition 61 

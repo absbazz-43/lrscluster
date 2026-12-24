@@ -8,7 +8,7 @@
 #' Each cut is chosen to maximise the reduction in within-cluster sum of squares
 #' (equivalently, the increase in between-cluster variance), optionally combined with a
 #' margin term, and optionally refitted with a linear support vector machine so the
-#' boundary lies in the widest empty gap. Leaves are grown best-first.
+#' boundary can improve the projected gap. Leaves are grown best-first.
 #'
 #' @param x Numeric matrix or data frame (rows = observations). Non-numeric columns of a
 #'   data frame are dropped with a message. Missing values are not allowed.
@@ -30,8 +30,10 @@
 #'   pure variance criterion. Positive values favour balanced cuts through empty gaps,
 #'   which helps for gap-separated or elongated clusters but increases within-cluster
 #'   variance on data without such gaps.
-#' @param sparse Use as few features as possible in each cut (within `sparse_tol`).
+#' @param sparse Try smaller subsets of features in each cut (within `sparse_tol`).
 #' @param sparse_tol Allowed relative loss of split score when sparsifying.
+#' @param seed Optional local random seed.
+#' @param feasibility Retry a stalled tree with capacity-preserving cuts or keep greedy growth.
 #' @param standardize Scale features to unit variance before fitting.
 #' @return An object of class `"recursive_linear"` with components `cluster`, `centers`,
 #'   `tot.withinss`, `betweenss`, `totss`, `split_history` (one row per cut, with gain,
@@ -58,12 +60,24 @@ fit_recursive_linear <- function(x, k, min_size = 1L,
                                  svm_tol = 0.05, svm_iter = 5L,
                                  refine_iter = 10L,
                                  margin_weight = 0, sparse = FALSE, sparse_tol = 0.05,
-                                 standardize = FALSE) {
+                                 standardize = FALSE, seed = NULL,
+                                 feasibility = c("retry", "greedy")) {
+  restore <- local_seed(seed)
+  on.exit(restore())
+  feasibility <- match.arg(feasibility)
+  named_input <- !is.null(colnames(x))
+  check_flag(standardize, "standardize")
+  check_flag(svm, "svm")
+  check_flag(sparse, "sparse")
+  finite_number(svm_cost, "svm_cost")
+  if (svm_cost <= 0) stop("svm_cost must be positive.")
+  finite_number(svm_tol, "svm_tol")
+  finite_number(sparse_tol, "sparse_tol")
+  finite_number(margin_weight, "margin_weight")
   x <- as_features(x)
   scaling <- NULL
   if (standardize) {
-    scaling <- list(center = colMeans(x), scale = apply(x, 2L, sd))
-    scaling$scale[scaling$scale == 0] <- 1
+    scaling <- make_scaling(x)
     x <- sweep(sweep(x, 2L, scaling$center, "-"), 2L, scaling$scale, "/")
   }
   k <- positive_integer(k, "k")
@@ -92,16 +106,7 @@ fit_recursive_linear <- function(x, k, min_size = 1L,
     search <- "projection"
   }
   if (search == "projection") {
-    allowed <- c("axes", "pca", "kmeans", "random")
-    if (!is.character(directions) || anyNA(directions) ||
-        !all(directions %in% allowed)) {
-      stop("directions must contain only axes, pca, kmeans, or random.")
-    }
-    directions <- unique(directions)
-    usable <- "axes" %in% directions || "kmeans" %in% directions ||
-      ("pca" %in% directions && n_pc > 0L) ||
-      ("random" %in% directions && n_random > 0L)
-    if (!usable) stop("Supply at least one active direction strategy.")
+    directions <- validate_directions(directions, n_pc, n_random)
   }
   if (search == "grid") {
     if (!is.numeric(angle_step) || length(angle_step) != 1L ||
@@ -111,11 +116,22 @@ fit_recursive_linear <- function(x, k, min_size = 1L,
     degrees <- seq(0, 180, by = angle_step)
     directions <- degrees[degrees < 180] * pi / 180
   }
-  fit <- grow_divisive_tree(x, k, function(group) {
+  grow <- function(reserve) grow_divisive_tree(x, k, function(group) {
     best_linear_split(group, min_size, directions, search, n_pc, n_random,
                       svm, svm_cost, svm_tol, svm_iter, refine_iter,
-                      margin_weight, sparse, sparse_tol)
+                      margin_weight, sparse, sparse_tol, reserve)
   })
+  fit <- grow(FALSE)
+  fit$reserved <- FALSE
+  if (feasibility == "retry" && min_size > 1L && fit$achieved_k < min(k, nrow(x) %/% min_size)) {
+    alternative <- grow(TRUE)
+    if (alternative$achieved_k > fit$achieved_k) {
+      fit <- alternative
+      fit$reserved <- TRUE
+    }
+  }
+  fit$named_input <- named_input
+  fit$min_size <- min_size
   fit$search <- search
   fit$svm <- svm
   fit$margin_weight <- margin_weight
@@ -124,7 +140,7 @@ fit_recursive_linear <- function(x, k, min_size = 1L,
   fit$scaling <- scaling
   class(fit) <- "recursive_linear"
   if (fit$achieved_k < k) {
-    warning(sprintf("Requested %d clusters, but only %d feasible clusters were found.",
+    warning(sprintf("Requested %d clusters, but the search reached %d.",
                     k, fit$achieved_k), call. = FALSE)
   }
   fit
@@ -140,10 +156,8 @@ fit_recursive_linear <- function(x, k, min_size = 1L,
 #' @return A `kmeans` object, or `NULL` if the polishing could not be run.
 #' @export
 refine_with_kmeans <- function(fit, x, iter.max = 100L) {
-  x <- as_features(x)
-  if (!is.null(fit$scaling)) {
-    x <- sweep(sweep(x, 2L, fit$scaling$center, "-"), 2L, fit$scaling$scale, "/")
-  }
+  x <- model_space(fit, x)
+  iter.max <- positive_integer(iter.max, "iter.max")
   if (fit$achieved_k < 2L || anyDuplicated(fit$centers)) return(NULL)
   out <- suppressWarnings(kmeans(x, centers = fit$centers, algorithm = "Lloyd",
                                  iter.max = iter.max))
@@ -153,16 +167,27 @@ refine_with_kmeans <- function(fit, x, iter.max = 100L) {
 # R's kmeans(algorithm = "Lloyd") returns no `ifault`, so check convergence via
 # `iter` and non-empty clusters instead.
 kmeans_ok <- function(fit, iter.max) {
-  !is.null(fit) && all(fit$size > 0L)
+  !is.null(fit) && length(fit$size) > 0L && all(fit$size > 0L) &&
+    isTRUE(fit$iter <= iter.max) && (is.null(fit$ifault) || isTRUE(fit$ifault == 0L))
 }
 
 # kmeans-style convenience wrapper: lrs(x, k) works for any number of features.
-#' Short alias for [fit_recursive_linear()]
+#' Fit recursive or parallel LRS
 #' @inheritParams fit_recursive_linear
-#' @param ... Further arguments passed to [fit_recursive_linear()].
-#' @return See [fit_recursive_linear()].
+#' @param k Integer group count or "auto" for [lrs_auto()].
+#' @param ... Further arguments for [fit_recursive_linear()] or [lrs_parallel()].
+#' @return See [fit_recursive_linear()] or [lrs_parallel()].
+#' @param method Recursive tree or parallel hyperplanes.
 #' @export
-lrs <- function(x, k, ...) fit_recursive_linear(x, k, ...)
+lrs <- function(x, k, ..., method = c("recursive", "parallel")) {
+  method <- match.arg(method)
+  if (identical(k, "auto")) {
+    if (method == "parallel") stop("Automatic selection is for recursive LRS only.")
+    return(lrs_auto(x, ...))
+  }
+  if (method == "parallel") lrs_parallel(x, k, ...)
+  else fit_recursive_linear(x, k, ...)
+}
 
 # ------------------------------ S3 methods -----------------------------------
 
@@ -191,13 +216,7 @@ split_coefficients <- function(fit) {
 #' @return Integer vector of cluster labels.
 #' @export
 predict.recursive_linear <- function(object, newdata, ...) {
-  x <- as_features(newdata)
-  if (ncol(x) != ncol(object$centers)) {
-    stop("newdata must have the same number of features as the fitted data.")
-  }
-  if (!is.null(object$scaling)) {
-    x <- sweep(sweep(x, 2L, object$scaling$center, "-"), 2L, object$scaling$scale, "/")
-  }
+  x <- model_space(object, newdata)
   labels <- integer(nrow(x))
   route <- function(index, id) {
     if (length(index) == 0L) return(invisible(NULL))
@@ -221,10 +240,14 @@ predict.recursive_linear <- function(object, newdata, ...) {
 #' @return `x`, invisibly.
 #' @export
 print.recursive_linear <- function(x, ...) {
-  cat(sprintf("Linear recursive splitting: k = %d (requested %d), search = %s, svm = %s\n",
+  if (!is.null(x$selection_settings)) {
+    cat(sprintf("Automatic LRS | k = %d | reference = %s | cap = %d%s\n",
+      x$achieved_k,x$selection_settings$null,x$selection_settings$k_max,
+      if(x$cap_reached) " (limit reached)" else ""))
+  } else cat(sprintf("Linear recursive splitting: k = %d (requested %d), search = %s, svm = %s\n",
               x$achieved_k, x$requested_k, x$search, x$svm))
   cat(sprintf("Within SS = %.4f | Between SS = %.4f | Total SS = %.4f | Between/Total = %.3f\n",
-              x$tot.withinss, x$betweenss, x$totss, x$betweenss / x$totss))
+              x$tot.withinss, x$betweenss, x$totss, variance_ratio(x$betweenss, x$totss)))
   cat("Cluster sizes:", paste(table(x$cluster), collapse = ", "), "\n")
   if (nrow(x$split_history)) {
     cat("Split history:\n")
@@ -240,7 +263,7 @@ print.recursive_linear <- function(x, ...) {
 #' @return A data frame with point id, true label, final cluster and the features.
 #' @export
 cluster_assignments <- function(fit, x, truth = rep(NA_integer_, nrow(x))) {
-  x <- as_features(x)
+  x <- aligned_features(fit, x)
   if (length(truth) != nrow(x)) stop("Supply one true label per row.")
   features <- as.data.frame(x)
   names(features) <- paste0("x", seq_len(ncol(x)))

@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LRS | Explore predictions</title>
+<style>body{font:16px system-ui;color:#173551;max-width:960px;margin:3vh auto;padding:0 4%}h1{font-size:27px;margin:8px 0}canvas{width:100%;background:#f0f5fa;touch-action:none;cursor:grab;border-radius:12px}button{padding:7px 14px;border:1px solid #abc;background:white;border-radius:5px}span{margin-right:20px;font-weight:bold}p{line-height:1.55}#info{font-weight:600;min-height:2em}</style>
+<b>LRS &nbsp; / &nbsp; INTERACTIVE VIEW</b><h1>Where observations fall</h1>
+Drag to rotate. Hover or tap a point for its values. Gold outlines identify new rows.
+<p>
+X = Sepal.Width &nbsp; / &nbsp; Y = Petal.Length &nbsp; / &nbsp; Z = Petal.Width
+</p><div id="legend"></div><p><canvas width="1200" height="690"></canvas></p>
+<div id="info" aria-live="polite"></div><button>Reset view</button>
+<p>Each axis spans its own observed range. Read original units in the point details. Group assignments use every fitted feature.</p>
+<script>
+const data=[[        3.5,        1.4,        0.2,4],[          3,        1.4,        0.2,4],[        3.2,        1.3,        0.2,4],[        3.1,        1.5,        0.2,4],[        3.6,        1.4,        0.2,4],[        3.9,        1.7,        0.4,2],[        3.4,        1.5,        0.2,4],[        2.9,        1.4,        0.2,4],[        3.1,        1.5,        0.1,3],[          3,        1.4,        0.1,3],[          3,        1.1,        0.1,3],[          4,        1.2,        0.2,4],[        4.4,        1.5,        0.4,2],[        3.9,        1.3,        0.4,2],[        3.5,        1.4,        0.3,2],[        3.8,        1.5,        0.3,2],[        3.4,        1.7,        0.2,4],[        3.7,        1.5,        0.4,2],[        3.3,        1.7,        0.5,2],[        3.4,        1.9,        0.2,4],[          3,        1.6,        0.2,4],[        3.4,        1.6,        0.4,2],[        3.4,        1.4,        0.2,4],[        3.2,        1.6,        0.2,4],[        3.1,        1.6,        0.2,4],[        3.4,        1.5,        0.4,2],[        4.1,        1.5,        0.1,3],[        4.2,        1.4,        0.2,4],[        3.1,        1.5,        0.2,4],[        3.2,        1.2,        0.2,4],[        3.6,        1.4,        0.1,3],[          3,        1.3,        0.2,4],[        3.4,        1.5,        0.2,4],[        3.5,        1.3,        0.3,2],[        2.3,        1.3,        0.3,2],[        3.2,        1.3,        0.2,4],[        3.5,        1.6,        0.6,2],[        3.8,        1.6,        0.2,4],[        3.2,        1.4,        0.2,4],[        3.7,        1.5,        0.2,4],[        3.3,        1.4,        0.2,4],[        3.1,        4.9,        1.5,1],[        2.3,          4,        1.3,1],[        2.8,        4.6,        1.5,1],[        3.3,        4.7,        1.6,1],[        2.4,        3.3,          1,1],[        2.7,        3.9,        1.4,1],[          2,        3.5,          1,1],[          3,        4.2,        1.5,1],[        2.2,          4,          1,1],[        2.9,        4.7,        1.4,1],[        2.9,        3.6,        1.3,1],[        3.1,        4.4,        1.4,1],[          3,        4.5,        1.5,1],[        2.7,        4.1,          1,1],[        2.2,        4.5,        1.5,1],[        3.2,        4.8,        1.8,1],[        2.8,          4,        1.3,1],[        2.5,        4.9,        1.5,1],[        2.8,        4.7,        1.2,1],[          3,        4.4,        1.4,1],[        2.8,        4.8,        1.4,1],[        2.6,        3.5,          1,1],[        2.4,        3.8,        1.1,1],[        2.7,        3.9,        1.2,1],[        2.7,        5.1,        1.6,1],[          3,        4.5,        1.5,1],[        3.4,        4.5,        1.6,1],[        3.1,        4.7,        1.5,1],[        2.3,        4.4,        1.3,1],[          3,        4.1,        1.3,1],[        2.5,          4,        1.3,1],[          3,        4.6,        1.4,1],[        2.6,          4,        1.2,1],[        2.3,        3.3,          1,1],[          3,        4.2,        1.2,1],[        2.9,        4.2,        1.3,1],[        2.9,        4.3,        1.3,1],[        2.5,          3,        1.1,1],[        2.8,        4.1,        1.3,1],[        2.7,        5.1,        1.9,1],[          3,        5.9,        2.1,1],[        2.9,        5.6,        1.8,1],[          3,        5.8,        2.2,1],[        2.5,        4.5,        1.7,1],[        2.9,        6.3,        1.8,1],[        2.5,        5.8,        1.8,1],[        3.6,        6.1,        2.5,1],[        3.2,        5.1,          2,1],[          3,        5.5,        2.1,1],[        2.5,          5,          2,1],[        2.8,        5.1,        2.4,1],[        3.8,        6.7,        2.2,1],[        2.6,        6.9,        2.3,1],[        2.2,          5,        1.5,1],[        3.2,        5.7,        2.3,1],[        2.8,        4.9,          2,1],[        2.8,        6.7,          2,1],[        2.7,        4.9,        1.8,1],[        3.3,        5.7,        2.1,1],[        3.2,          6,        1.8,1],[          3,        4.9,        1.8,1],[        2.8,        5.6,        2.1,1],[          3,        5.8,        1.6,1],[        2.8,        6.1,        1.9,1],[        3.8,        6.4,          2,1],[        2.6,        5.6,        1.4,1],[          3,        6.1,        2.3,1],[        3.1,        5.5,        1.8,1],[          3,        4.8,        1.8,1],[        3.1,        5.4,        2.1,1],[        3.1,        5.6,        2.4,1],[        3.1,        5.1,        2.3,1],[        2.7,        5.1,        1.9,1],[        3.2,        5.9,        2.3,1],[        3.3,        5.7,        2.5,1],[          3,        5.2,        2.3,1],[        2.5,          5,        1.9,1],[        3.4,        5.4,        2.3,1],[          3,        5.1,        1.8,1],[        3.4,        1.4,        0.3,2]],n=120,colors=["#1464AC","#CE571C","#008473","#8548A6"];
+
+const c=document.querySelector("canvas"),ctx=c.getContext("2d"),info=document.querySelector("#info");
+colors.forEach((v,i)=>{let s=document.createElement("span");s.style.color=v;s.textContent="Group "+(i+1);document.querySelector("#legend").append(s)});
+let lo=[0,1,2].map(j=>data.reduce((s,d)=>Math.min(s,d[j]),Infinity)),
+hi=lo.map((_,j)=>data.reduce((s,d)=>Math.max(s,d[j]),-Infinity)),a,b,last,points;
+function project([x,y,z]){
+ let u=x*Math.cos(a)-y*Math.sin(a),v=x*Math.sin(a)+y*Math.cos(a);
+ return [600+183*u,345-183*(z*Math.cos(b)+v*Math.sin(b)),v*Math.cos(b)-z*Math.sin(b)]
+}
+function draw(){
+ ctx.clearRect(0,0,1200,690);ctx.font="bold 20px sans-serif";
+ for(let j=0;j<3;j++){
+ let p=[-1,-1,-1],q=project(p);p[j]=1.1;let t=project(p);
+ ctx.beginPath();ctx.moveTo(...q.slice(0,2));ctx.lineTo(...t.slice(0,2));ctx.strokeStyle="#8098ab";ctx.lineWidth=2;ctx.stroke();ctx.fillStyle="#163750";ctx.fillText("XYZ"[j],t[0]+6,t[1]);
+ }
+ points=data.map((d,i)=>[...project(lo.map((l,j)=>hi[j]==l?0:2*(d[j]-l)/(hi[j]-l)-1)),i]).sort((p,q)=>Number(p[3]>=n)-Number(q[3]>=n)||p[2]-q[2]);
+ for(let [x,y,z,i] of points){
+ ctx.beginPath();ctx.arc(x,y,i>=n?13:8,0,7);ctx.fillStyle=colors[data[i][3]-1];ctx.fill();ctx.strokeStyle=i>=n?"#ffc120":"white";ctx.lineWidth=i>=n?6:1;ctx.stroke()
+ }
+}
+function locate(e){
+ let r=c.getBoundingClientRect(),x=(e.clientX-r.left)*1200/r.width,y=(e.clientY-r.top)*690/r.height;
+ let hit=points.slice().reverse().find(p=>Math.hypot(p[0]-x,p[1]-y)<16);
+ if(hit){let i=hit[3],d=data[i];info.textContent=(i>=n?"New row "+(i-n+1):"Training row "+(i+1))+"  /  Group "+d[3]+"  /  X, Y, Z = "+d.slice(0,3).join(", ")}
+}
+c.onpointerdown=e=>{last=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId);locate(e)};
+c.onpointermove=e=>{if(last){a+=(e.clientX-last[0])*.01;b+=(e.clientY-last[1])*.01;last=[e.clientX,e.clientY];draw()}locate(e)};
+c.onpointerup=c.onpointercancel=()=>last=null;
+function reset(){a=.7;b=.42;draw();info.textContent=n<data.length?"New row 1 belongs to group "+data[n][3]:"Select a point."}
+document.querySelector("button").onclick=reset;reset();
+</script>

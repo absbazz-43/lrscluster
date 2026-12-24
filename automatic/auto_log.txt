@@ -1,0 +1,4 @@
+PASS  Public interfaces, cap, prediction, tiny samples and invalid inputs
+PASS  Covariance preservation, singular and wide inputs, bounded reference
+PASS  SVM and sparse options
+PASS  Full-budget and early decisions, seeds, scaling and reference models

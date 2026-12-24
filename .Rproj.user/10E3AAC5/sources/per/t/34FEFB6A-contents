@@ -1,0 +1,336 @@
+
+### https://calculat.io/en/number/download-pi-digits-files-txt-zip
+
+library(ggplot2)
+library(tidyverse)
+
+options(timeout = 600)
+url <- "https://calculat.io/storage/pi/1b.txt"
+#url <- "https://calculat.io/storage/pi/10m.txt"
+dest <- "pi_b.txt"
+
+if (!file.exists(dest)) {
+  download.file(url, destfile = dest, mode = "wb",
+                method = "libcurl")
+}
+
+
+pi_value <- paste(readLines(dest, warn = FALSE), collapse = "")
+
+
+digits <- strsplit(pi_value, "")[[1]]
+
+
+seq_1 <- which(digits==1)
+
+seq_1
+
+write.csv(seq_1, file = "postion_1.csv")
+
+# Pattern diagnostics for a digit position sequence (e.g., positions of '1' in pi)
+# Input: plain text file with one integer position per line
+
+# 1. Load positions and compute inter-arrival gaps
+
+pos <- sort(unique(seq_1))
+gaps <- diff(pos)
+
+cat(sprintf("n_positions = %d | min = %d | max = %d | n_gaps = %d\n",
+            length(pos), min(pos), max(pos), length(gaps)))
+
+# 2. Summary statistics vs. Geometric(p = 0.1) null
+p_null <- 0.1
+theo_mean <- 1 / p_null
+theo_var  <- (1 - p_null) / (p_null^2)
+theo_sd   <- sqrt(theo_var)
+theo_disp <- theo_var / theo_mean
+
+obs_mean <- mean(gaps)
+obs_sd   <- sd(gaps)
+obs_disp <- var(gaps) / mean(gaps)
+
+cat(sprintf("\n--- Gap Summary (Geometric(0.1) null) ---\n"))
+cat(sprintf("Mean:       %.4f (theory: %.4f)\n", obs_mean, theo_mean))
+cat(sprintf("Std. dev.:  %.4f (theory: %.4f)\n", obs_sd, theo_sd))
+cat(sprintf("Median:     %.1f | Min: %d | Max: %d\n", median(gaps), min(gaps), max(gaps)))
+cat(sprintf("Var/Mean:   %.4f (theory: %.4f)\n", obs_disp, theo_disp))
+cat(sprintf("Gap == 1:   %d (expected: %.1f)\n", sum(gaps == 1L), length(gaps) * p_null))
+
+# 3. Chi-square goodness-of-fit test against Geometric(p = 0.1)
+breaks <- c(1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 23, 35, max(gaps) + 1L)
+obs_counts <- as.numeric(table(cut(gaps, breaks = breaks, right = FALSE, include.lowest = TRUE)))
+exp_probs <- diff(pgeom(breaks - 2L, prob = p_null))
+exp_probs[length(exp_probs)] <- 1 - sum(exp_probs[-length(exp_probs)])
+chi_geom <- chisq.test(x = obs_counts, p = exp_probs)
+
+cat(sprintf("\nChi-square vs Geometric(0.1): chi2 = %.3f, df = %d, p = %.4f\n",
+            chi_geom$statistic, chi_geom$parameter, chi_geom$p.value))
+
+# 4. Autocorrelation of gaps (lags 1..10) + Ljung-Box test
+acf_res <- acf(gaps, lag.max = 10, plot = FALSE)
+band <- 1.96 / sqrt(length(gaps))
+cat(sprintf("\n--- Gap Autocorrelations (95%% null band: +/- %.4f) ---\n", band))
+for (lag in 1:10) {
+  cat(sprintf("  lag %2d: r = %+.4f\n", lag, acf_res$acf[lag + 1]))
+}
+lb_res <- Box.test(gaps, lag = 10, type = "Ljung-Box")
+cat(sprintf("Ljung-Box (lag 10): Q = %.3f, df = %d, p = %.4f\n",
+            lb_res$statistic, lb_res$parameter, lb_res$p.value))
+
+# 5. Last-digit uniformity of positions (pos mod 10)
+last_digits <- factor(pos %% 10L, levels = 0:9)
+ld_table <- table(last_digits)
+chi_ld <- chisq.test(ld_table)
+cat(sprintf("\nLast-digit uniformity: chi2 = %.3f, df = %d, p = %.4f\n",
+            chi_ld$statistic, chi_ld$parameter, chi_ld$p.value))
+print(ld_table)
+
+# 6. Quick side-by-side comparison plot (ACF + Gap histogram vs Geometric(0.1))
+par(mfrow = c(1, 2))
+hist(gaps, breaks = 30, probability = TRUE, col = "#0072B240", border = "white",
+     main = "Gap Distribution vs Geometric(0.1)", xlab = "Inter-arrival gap")
+k_vals <- 1:max(gaps)
+lines(k_vals, dgeom(k_vals - 1, prob = p_null), col = "#D55E00", lwd = 2)
+
+acf(gaps, lag.max = 20, main = "Gap Autocorrelation")
+par(mfrow = c(1, 1))
+
+
+
+
+plot(gaps)
+
+
+
+
+
+
+
+
+
+
+
+
+
+slength(digits)
+
+library(stringr)
+
+# If pi_value is already loaded as a single string:
+counts <- sapply(0:9, function(d) str_count(pi_value, as.character(d)))
+
+# Name the vector and display frequency table
+names(counts) <- 0:9
+freq_table <- as.table(counts)
+
+freq_df <- data.frame(
+  digit = factor(names(freq_table), levels = as.character(0:9)),
+  frequency = as.integer(freq_table)
+)
+
+
+
+
+########## Digits  ###########3
+
+positions_of_2 <- which(digits=="2")
+positions_of_2
+###################### 
+
+
+freq_df$relative_frequency <- freq_df$frequency / length(digits)
+freq_df$percentage <- 100 * freq_df$relative_frequency
+
+
+sum(freq_df$frequency)
+print(freq_df)
+
+ggplot(freq_df, aes(x = digit, y = percentage)) +
+  geom_col(fill = "steelblue", width = 0.7) +
+  geom_text(aes(label = scales::comma(percentage)),
+            vjust = -0.4, size = 3.5) +
+  labs(
+    title = "Frequency of Digits in Pi",
+    subtitle = paste(format(length(digits), big.mark = ","),
+                     "digits after the decimal point"),
+    x = "Digit",
+    y = "Frequency"
+  ) +
+  scale_y_continuous(
+    labels = scales::comma,
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  theme_minimal(base_size = 13)
+
+
+
+
+### I want to find the mean at first 
+
+
+sum(as.numeric(freq_df$digit)*freq_df$frequency)/sum(freq_df$frequency)
+
+
+########################################################################
+############################# batch mean for pi value ##################
+########################################################################
+# Function to calculate batch means
+batch_mean <- function(pi_value, batch_size) {
+  
+  n <- nchar(pi_value, type = "bytes")
+  
+  starts <- seq.int(1L, n, by = batch_size)
+  ends <- pmin(starts + batch_size - 1L, n)
+  
+  means <- vapply(seq_along(starts), function(i) {
+    x <- utf8ToInt(substr(pi_value, starts[i], ends[i])) - 48L
+    mean(x)
+  }, numeric(1))
+  
+  data.frame(
+    batch_size = batch_size,
+    batch = seq_along(starts),
+    start = starts,
+    end = ends,
+    n_digits = ends - starts + 1L,
+    mean = means
+  )
+}
+
+# Batch sizes to investigate
+batch_sizes <- c(100, 1000, 10000,50000, 100000, 500000)
+
+# Calculate and store results
+batch_results <- setNames(
+  lapply(batch_sizes, function(s) batch_mean(pi_value, s)),
+  batch_sizes
+)
+
+
+library(dplyr)
+
+batch_df <- bind_rows(batch_results)
+
+write.csv(batch_df, file = "frequency_df.csv", row.names = F)
+
+
+###########################################################
+########################## Digit distribution##############
+###########################################################
+
+
+batch_frequency_fast <- function(pi_value, batch_size) {
+  
+  
+  x_all <- as.integer(charToRaw(pi_value)) - 48L
+  
+  
+  x <- x_all[x_all >= 0L & x_all <= 9L]
+  n <- length(x)
+  
+  if (n == 0L) return(NULL)
+  
+  
+  num_batches <- ceiling(n / batch_size)
+  
+  
+  starts <- seq(1L, n, by = batch_size)
+  ends <- pmin(starts + batch_size - 1L, n)
+  batch_lengths <- ends - starts + 1L
+  
+  #
+  batch_ids <- rep.int(seq_len(num_batches), times = batch_lengths)
+  
+  
+  idx <- (batch_ids - 1L) * 10L + x + 1L
+  
+  
+  counts_vec <- tabulate(idx, nbins = num_batches * 10L)
+  
+  
+  counts_mat <- matrix(counts_vec, nrow = 10L, ncol = num_batches)
+  
+
+  props_mat <- sweep(counts_mat, 2, batch_lengths, "/")
+  
+  
+  data.frame(
+    batch_size = batch_size,
+    batch      = rep(seq_len(num_batches), each = 10L),
+    digit      = rep(0:9, times = num_batches),
+    frequency  = as.vector(counts_mat),
+    proportion = as.vector(props_mat)
+  )
+}
+
+batch_sizes <- c(100, 1000, 10000,50000, 100000, 500000)
+
+frequency_results <- setNames(
+  lapply(batch_sizes, function(s) {
+    batch_frequency_fast(pi_value, s)
+  }),
+  batch_sizes
+)
+
+frequency_df <- bind_rows(frequency_results)
+
+
+write.csv(frequency_df, file = "frequency_df.csv", row.names = F)
+
+
+
+######################################################
+### transition of digits in pi  
+
+### Transition of two prime numbers consequitively 
+
+### Transition matrix of two even number 
+### Trnasition matrix of two odd number 
+######################################################
+
+
+transition_matrix_fast <- function(pi_value, chunk_size = 5e6) {
+  
+
+  x_all <- as.integer(charToRaw(pi_value)) - 48L
+  n <- length(x_all)
+  
+
+  valid_mask <- x_all >= 0L & x_all <= 9L
+  x <- x_all[valid_mask]
+  n_valid <- length(x)
+  
+  if (n_valid < 2L) {
+    stop("Insufficient digits to compute transition matrix.")
+  }
+  
+
+  idx <- x[-n_valid] * 10L + x[-1L] + 1L
+  
+
+  counts_vec <- tabulate(idx, nbins = 100L)
+  
+
+  counts <- t(matrix(
+    counts_vec,
+    nrow = 10,
+    ncol = 10
+  ))
+  
+  dimnames(counts) <- list(
+    current = as.character(0:9),
+    next_digit = as.character(0:9)
+  )
+
+  row_totals[row_totals == 0] <- 1
+  
+  probabilities <- counts / row_totals
+  
+  list(
+    counts = counts,
+    probabilities = probabilities
+  )
+}
+
+
+tr_all <- transition_matrix(pi_value)

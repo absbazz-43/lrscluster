@@ -15,10 +15,8 @@
 #' table(partition_at_k(fit, d$x, 4))
 #' @export
 partition_at_k <- function(fit, x, k) {
-  x <- as_features(x)
-  if (!is.null(fit$scaling)) {
-    x <- sweep(sweep(x, 2L, fit$scaling$center, "-"), 2L, fit$scaling$scale, "/")
-  }
+  x <- model_space(fit, x)
+  k <- positive_integer(k, "k")
   h <- fit$split_history
   if (k < 1L || k > nrow(h) + 1L) stop("k is outside the range of this fit.")
   node_of <- rep(1L, nrow(x))
@@ -26,12 +24,39 @@ partition_at_k <- function(fit, x, k) {
     parent <- h$parent[s]
     node <- fit$nodes[[parent]]
     idx <- which(node_of == parent)
+    if (!length(idx)) next
     left <- drop(sweep(x[idx, , drop = FALSE], 2L, node$origin, "-") %*% node$normal) <=
       node$threshold
     node_of[idx[left]] <- node$children[1L]
     node_of[idx[!left]] <- node$children[2L]
   }
-  as.integer(factor(node_of))
+  match(node_of, active_nodes(fit, k))
+}
+
+active_nodes <- function(fit, k) {
+  setdiff(seq_len(2L * k - 1L), fit$split_history$parent[seq_len(k - 1L)])
+}
+
+# Retain the selected prefix, including its original cuts and scaling.
+truncate_tree <- function(fit, x, k) {
+  z <- model_space(fit, x)
+  ids <- active_nodes(fit, k)
+  labels <- partition_at_k(fit, x, k)
+  keep <- seq_len(2L * k - 1L)
+  fit$split_history <- fit$split_history[seq_len(k - 1L), , drop = FALSE]
+  fit$nodes <- fit$nodes[keep]
+  fit$nodes[ids] <- rep(list(NULL), k)
+  fit$parent_of <- fit$parent_of[keep]
+  fit$side_of <- fit$side_of[keep]
+  fit$leaf_labels <- integer(length(keep))
+  fit$leaf_labels[ids] <- seq_len(k)
+  fit$cluster <- labels
+  fit$centers <- do.call(rbind, lapply(seq_len(k), function(j)
+    colMeans(z[labels == j, , drop = FALSE])))
+  fit$requested_k <- fit$achieved_k <- k
+  fit$tot.withinss <- within_ss(z, labels)
+  fit$betweenss <- fit$totss - fit$tot.withinss
+  fit
 }
 
 # Within-cluster SS for k = 1..achieved_k, read off the split gains.
@@ -65,11 +90,19 @@ reference_data <- function(x) {
 #'   data set via the gap statistic. JRSS B 63, 411-423.
 #' @export
 gap_statistic <- function(w, x, k_max, B, wss_fun) {
-  wref <- vapply(seq_len(B), function(b) wss_fun(reference_data(x)), numeric(k_max))
-  lref <- log(wref)
-  gap <- rowMeans(lref, na.rm = TRUE) - log(w)
-  se <- apply(lref, 1L, sd, na.rm = TRUE) * sqrt(1 + 1 / B)
-  k_hat <- k_max
+  B <- positive_integer(B, "B", 2L)
+  k_max <- positive_integer(k_max, "k_max")
+  if (length(w) != k_max) stop("w must have length k_max.")
+  wref <- matrix(vapply(seq_len(B), function(b) wss_fun(reference_data(x)),
+                        numeric(k_max)), nrow = k_max)
+  valid <- is.finite(w) & w > 0 & rowSums(is.finite(wref) & wref > 0) == B
+  gap <- se <- rep(NA_real_, k_max)
+  if (any(valid)) {
+    lr <- log(wref[valid, , drop = FALSE])
+    gap[valid] <- rowMeans(lr) - log(w[valid])
+    se[valid] <- apply(lr, 1L, sd) * sqrt(1 + 1 / B)
+  }
+  k_hat <- if (any(valid)) max(which(valid)) else 1L
   for (k in seq_len(k_max - 1L)) {
     if (is.finite(gap[k]) && is.finite(gap[k + 1L]) && is.finite(se[k + 1L]) &&
         gap[k] >= gap[k + 1L] - se[k + 1L]) {
@@ -86,11 +119,13 @@ gap_statistic <- function(w, x, k_max, B, wss_fun) {
 #' statistic or the mean silhouette width.
 #' @param x Numeric matrix or data frame (standardise beforehand if features differ in scale).
 #' @param k_max Largest number of clusters considered.
-#' @param criterion `"gap"` (default; allows k = 1, i.e. no cluster structure) or `"silhouette"`.
+#' @param criterion `"gap"` (default; allows k = 1, i.e. no cluster structure) `"silhouette"` or `"auto"` for [lrs_auto()].
 #' @param B Number of reference data sets for the gap statistic (costs `B` extra fits).
+#' @param standardize Fit and score in standardized coordinates.
+#' @param seed Optional local seed for fitting and reference samples.
 #' @param ... Further arguments passed to [fit_recursive_linear()] (for example `min_size`).
 #' @return A list with the selected `k`, the criterion `table`, the `fit` with `k_max`
-#'   clusters and the `cluster` labels for the selected k.
+#'   clusters, the selected `cluster` labels and the truncated `selected_fit`.
 #' @examples
 #' \donttest{
 #' set.seed(1)
@@ -98,28 +133,53 @@ gap_statistic <- function(w, x, k_max, B, wss_fun) {
 #' select_k(d$x, k_max = 6, B = 10, min_size = 3)$k
 #' }
 #' @export
-select_k <- function(x, k_max = 10L, criterion = c("gap", "silhouette"), B = 20L, ...) {
-  x <- as_features(x)
+select_k <- function(x, k_max = 10L, criterion = c("gap", "silhouette", "auto"), B = 20L,
+                     ..., standardize = FALSE, seed = NULL) {
   criterion <- match.arg(criterion)
-  k_max <- positive_integer(k_max, "k_max", lower = 2L)
-  B <- positive_integer(B, "B")
-  fit <- fit_recursive_linear(x, k = min(k_max, nrow(x)), ...)
+  if (criterion == "auto") {
+    if (missing(B)) B <- 199L
+    if (missing(k_max)) k_max <- 8L
+    fit <- lrs_auto(x,k_max=k_max,B=B,standardize=standardize,seed=seed,...)
+    return(list(k=fit$achieved_k,criterion=criterion,table=fit$selection_table,
+                fit=fit,cluster=fit$cluster,selected_fit=fit))
+  }
+  restore <- local_seed(seed)
+  on.exit(restore())
+  if (criterion == "gap") B <- positive_integer(B, "B", 2L)
+  k_max <- positive_integer(k_max, "k_max", 2L)
+  n <- nrow(as_features(x))
+  m <- list(...)$min_size
+  if (is.null(m)) m <- 1L
+  m <- positive_integer(m, "min_size")
+  limit <- max(1L, min(k_max, n - 1L, n %/% m))
+  fit <- fit_recursive_linear(x, k = limit, standardize = standardize, ...)
+  z <- model_space(fit, x)
   kk <- fit$achieved_k
   if (criterion == "silhouette") {
-    ks <- seq.int(2L, kk)
-    sil <- vapply(ks, function(k) mean_silhouette(x, partition_at_k(fit, x, k)), numeric(1L))
-    k_hat <- ks[which.max(sil)]
+    ks <- if (kk >= 2L) seq.int(2L, kk) else integer()
+    sil <- vapply(ks, function(k)
+      mean_silhouette(z, partition_at_k(fit, x, k)), numeric(1L))
+    k_hat <- if (any(is.finite(sil))) ks[which.max(sil)] else 1L
     table <- data.frame(k = ks, silhouette = sil)
   } else {
-    pad <- function(w) { length(w) <- k_max; w }
-    wss_fun <- function(z) {
-      f <- suppressWarnings(fit_recursive_linear(z, k = k_max, ...))
-      pad(wss_path(f))
+    # Draw the null in the same metric. Do not rescale each reference sample.
+    path <- function(f) {
+      w <- wss_path(f)
+      w[w <= 32 * .Machine$double.eps * f$totss] <- 0
+      length(w) <- kk
+      w
     }
-    gs <- gap_statistic(pad(wss_path(fit)), x, k_max, B, wss_fun)
-    k_hat <- min(gs$k, kk)
+    wss_fun <- function(ref) {
+      f <- suppressWarnings(fit_recursive_linear(ref, k = kk, standardize = FALSE, ...))
+      path(f)
+    }
+    gs <- gap_statistic(path(fit), z, kk, B, wss_fun)
+    k_hat <- gs$k
     table <- gs$table
+    if (anyNA(table$gap))
+      warning("Undefined gap values (zero dispersion or unavailable splits) were excluded.")
   }
+  selected <- truncate_tree(fit, x, k_hat)
   list(k = k_hat, criterion = criterion, table = table, fit = fit,
-       cluster = partition_at_k(fit, x, k_hat))
+       cluster = selected$cluster, selected_fit = selected)
 }

@@ -5,7 +5,7 @@
 #' non-linearity, separation, ...). Clusters live in `d` informative features; the remaining
 #' `p - d` features are noise.
 #'
-#' @param n Approximate number of observations.
+#' @param n Exact number of observations, with at least three inliers per cluster.
 #' @param p Total number of features (>= 2).
 #' @param k Number of clusters (forced to 2 for `"moons"`).
 #' @param d Number of informative features for Gaussian-type shapes (the shapes `"bands"`,
@@ -25,7 +25,7 @@
 #' @param noise_sd Standard deviation of the noise features.
 #' @param noise_cor Correlation between the noise features (0 to < 1).
 #' @param rotate Apply a random rotation to all `p` features, which spreads the signal over
-#'   every column (no feature is informative on its own).
+#'   every column.
 #' @return A list with `x` (matrix), `truth` (true labels, `NA` for outliers) and `k`.
 #' @examples
 #' d <- simulate_design(n = 200, p = 20, k = 3, separation = 5, shape = "gaussian")
@@ -42,6 +42,10 @@ simulate_design <- function(n = 300L, p = 10L, k = 3L, d = 2L, separation = 4,
   p <- positive_integer(p, "p", lower = 2L)
   k <- positive_integer(k, "k", lower = 2L)
   d <- positive_integer(d, "d", lower = 2L)
+  for (v in c("separation", "outlier_frac", "noise_cor", "imbalance", "warp", "noise_sd"))
+    finite_number(get(v), v)
+  if (imbalance < 0 || warp < 0 || noise_sd < 0) stop("imbalance, warp and noise_sd must be nonnegative.")
+  check_flag(rotate, "rotate")
   if (!is.numeric(separation) || separation <= 0) stop("separation must be > 0.")
   if (outlier_frac < 0 || outlier_frac >= 0.5) stop("outlier_frac must be in [0, 0.5).")
   if (noise_cor < 0 || noise_cor >= 1) stop("noise_cor must be in [0, 1).")
@@ -50,10 +54,9 @@ simulate_design <- function(n = 300L, p = 10L, k = 3L, d = 2L, separation = 4,
 
   n_out <- as.integer(round(outlier_frac * n))
   n_in <- n - n_out
+  if (k > n_in %/% 3L) stop("Too few inliers for three observations per group.")
   w <- exp(-imbalance * (seq_len(k) - 1L))
-  w <- w / sum(w)
-  sizes <- pmax(3L, as.integer(round(n_in * w)))
-  sizes[1L] <- max(3L, sizes[1L] + n_in - sum(sizes))
+  sizes <- allocate_sizes(n_in, w, 3L)
   truth <- rep(seq_len(k), times = sizes)
   m <- length(truth)
   shape_noise <- 4 / separation

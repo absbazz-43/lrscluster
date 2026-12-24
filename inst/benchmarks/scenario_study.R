@@ -1,9 +1,8 @@
 # =============================================================================
 # Scenario study: ALL methods under many different conditions (not only real data)
 #
-#   devtools::load_all("path/to/lrsclust")
-#   source("path/to/lrsclust/inst/benchmarks/compare_all.R")
-#   source("path/to/lrsclust/inst/benchmarks/scenario_study.R")
+#   source("load_lrs.R")
+#   source("load_studies.R")
 #   smoke_test()                            # every method must print OK
 #   out <- scenario_study(quick = TRUE)     # a few hours at most; use experiments = "n_predictors" to run one
 #   out <- scenario_study(quick = FALSE, reps = 10)    # the full study
@@ -25,12 +24,7 @@
 # Each fit is stopped after `timeout` seconds (counted as a failure). Training rows = n; the
 # out-of-sample ARI uses 200 further rows from the same distribution.
 # =============================================================================
-if (!exists("cmp_methods") || !exists("eval_split")) {
-  f <- c("compare_all.R", "inst/benchmarks/compare_all.R")
-  f <- f[file.exists(f)][1L]
-  if (is.na(f)) stop("Source compare_all.R first.")
-  source(f)
-}
+if (!exists("eval_split")) stop("Use load_studies.R to load study functions.")
 
 sc_grid <- function(quick = TRUE) {
   base <- list(n = 300L, p = 10L, k = 3L, d = 2L, separation = 4, shape = "gaussian", warp = 0,
@@ -101,7 +95,7 @@ plot_cells <- function(m, file) {
 
 summarize_scenarios <- function(res) {
   fam <- tapply(res$family, res$method, `[`, 1L)
-  failed <- is.na(res$within_ss) | (!is.na(res$achieved_k) & res$achieved_k < res$k)
+  failed <- !is.na(res$error) | is.na(res$within_ss) | (!is.na(res$achieved_k) & res$achieved_k < res$k)
   res$cell <- paste(res$experiment, res$level, sep = " = ")
   cells <- unique(res$cell)
   m <- tapply(res$ari, list(res$cell, res$method), mean, na.rm = TRUE)[cells, , drop = FALSE]
@@ -125,8 +119,8 @@ summarize_scenarios <- function(res) {
   rk <- t(apply(m, 1L, function(v) rank(-v, ties.method = "min", na.last = "keep")))
   rob <- data.frame(method = colnames(m), family = unname(fam[colnames(m)]),
                     mean_ari = colMeans(m, na.rm = TRUE),
-                    worst_condition = apply(m, 2L, function(v) suppressWarnings(min(v, na.rm = TRUE))),
-                    times_best = tabulate(max.col(replace(m, is.na(m), -Inf), ties.method = "first"), ncol(m)),
+                    worst_condition = apply(m, 2L, function(v) if (all(is.na(v))) NA_real_ else min(v, na.rm = TRUE)),
+                    times_best = colSums(rk == 1, na.rm = TRUE),
                     times_top3 = colSums(rk <= 3, na.rm = TRUE),
                     failure_rate = as.numeric(tapply(failed, res$method, mean)[colnames(m)]),
                     seconds = as.numeric(tapply(res$seconds, res$method, mean, na.rm = TRUE)[colnames(m)]),
@@ -149,7 +143,8 @@ summarize_scenarios <- function(res) {
 scenario_study <- function(quick = TRUE, output_dir = "lrs_scenarios", seed = 2024L, reps = NULL,
                            n_test = 200L, timeout = 60, include_kmodes = FALSE, experiments = NULL) {
   dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
-  set.seed(seed)
+  restore <- local_seed(seed)
+  on.exit(restore())
   if (is.null(reps)) reps <- if (quick) 2L else 10L
   grid <- sc_grid(quick)
   if (!is.null(experiments)) grid <- grid[grid$experiment %in% experiments, , drop = FALSE]
@@ -206,3 +201,4 @@ scenario_study <- function(quick = TRUE, output_dir = "lrs_scenarios", seed = 20
   message("Done. Output in: ", normalizePath(output_dir))
   invisible(list(results = res, summary = summ, tests = tests, errors = errs, status = status))
 }
+

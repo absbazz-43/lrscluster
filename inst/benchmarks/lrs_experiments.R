@@ -1,12 +1,9 @@
 # =============================================================================
 # Experiment suite for Linear Recursive Splitting (LRS)
 #
-# Requires the lrsclust package (devtools::load_all(".") or install it), then:
-#   Rscript lrs_experiments.R --quick     # a few minutes, sanity check
-#   Rscript lrs_experiments.R --full      # long run (use for the paper)
-# or inside R:
-#   source("lrs_experiments.R"); out <- run_full_study(quick = TRUE)
-#
+# source("load_lrs.R")
+# source("load_studies.R")
+# out <- run_full_study(quick = TRUE)
 # Studies:
 #   1. Main benchmark: 8 data scenarios x dimensions x k x repetitions, 7 methods
 #      metrics: WSS, WSS gap to best method, ARI, NMI, silhouette, Davies-Bouldin,
@@ -20,15 +17,14 @@
 # The study reports wins AND losses; it does not assume LRS is better.
 # =============================================================================
 
-if (!"package:lrsclust" %in% search()) library(lrsclust)   # load_all() also works
+
+
+if (!exists("lrs")) stop("Use load_lrs.R first.")
 gen_data <- simulate_clusters   # data generator now lives in the package
 .lrs_env <- new.env()
 .lrs_env$errors <- list()
 
 has_svm <- function() requireNamespace("e1071", quietly = TRUE)
-
-# Hook for external competitors; replaced when external_methods.R is sourced.
-if (!exists("fit_external")) fit_external <- function(name, x, k, ...) NULL
 
 default_methods <- function() {
   c("LRS", if (has_svm()) "LRS_SVM", "LRS_margin", "LRS_sparse",
@@ -47,7 +43,7 @@ all_scenarios <- c("separated", "overlap", "unequal_size", "unequal_var",
 
 # -------------------------------- methods ------------------------------------
 
-nearest_center <- function(newx, centers) {
+experiment_nearest_center <- function(newx, centers) {
   d <- sapply(seq_len(nrow(centers)), function(j) {
     rowSums(sweep(newx, 2L, centers[j, ], "-")^2)
   })
@@ -68,10 +64,10 @@ signal_weight_of <- function(f) {
 # hurting overlap/separated data). Validate on a new seed (run_full_study(seed = ...)).
 default_margin_weight <- 10
 
-lrs_wrap <- function(f) list(cluster = f$cluster, predict = function(nx) predict(f, nx),
+experiment_lrs_wrap <- function(f) list(cluster = f$cluster, predict = function(nx) predict(f, nx),
                              signal_weight = signal_weight_of(f))
-center_wrap <- function(cluster, centers) {
-  list(cluster = cluster, predict = function(nx) nearest_center(nx, centers))
+experiment_center_wrap <- function(cluster, centers) {
+  list(cluster = cluster, predict = function(nx) experiment_nearest_center(nx, centers))
 }
 
 # Returns list(cluster, predict, seconds) or NULL on failure.
@@ -82,62 +78,60 @@ fit_method <- function(name, x, k, starts = 10L, lrs_args = list(), stop_on_erro
   t0 <- proc.time()[["elapsed"]]
   out <- tryCatch(suppressWarnings({
     switch(name,
-      LRS = lrs_wrap(do.call(fit_recursive_linear, c(list(x = x, k = k), lrs_args))),
-      LRS_SVM = lrs_wrap(do.call(fit_recursive_linear,
+      LRS = experiment_lrs_wrap(do.call(fit_recursive_linear, c(list(x = x, k = k), lrs_args))),
+      LRS_SVM = experiment_lrs_wrap(do.call(fit_recursive_linear,
                                  c(list(x = x, k = k), lrs_args, list(svm = TRUE)))),
-      LRS_margin = lrs_wrap(do.call(fit_recursive_linear,
+      LRS_margin = experiment_lrs_wrap(do.call(fit_recursive_linear,
                                     c(list(x = x, k = k), lrs_args,
                                       list(margin_weight = default_margin_weight)))),
-      LRS_sparse = lrs_wrap(do.call(fit_recursive_linear,
+      LRS_sparse = experiment_lrs_wrap(do.call(fit_recursive_linear,
                                     c(list(x = x, k = k), lrs_args, list(sparse = TRUE)))),
-      LRS_full = lrs_wrap(do.call(fit_recursive_linear,
+      LRS_full = experiment_lrs_wrap(do.call(fit_recursive_linear,
                                   c(list(x = x, k = k), lrs_args,
                                     list(margin_weight = default_margin_weight,
                                          sparse = TRUE, svm = TRUE)))),
       LRS_parallel = {
-        f <- do.call(lrs_parallel, c(list(x = x, k = k), lrs_args[intersect(names(lrs_args), "min_size")]))
+        f <- do.call(lrs_parallel, c(list(x = x, k = k), lrs_args[intersect(names(lrs_args), c("min_size", "seed", "standardize", "directions", "n_pc", "n_random"))]))
         list(cluster = f$cluster, predict = function(nx) predict(f, nx))
       },
       LRS_parallel_margin = {
         f <- do.call(lrs_parallel, c(list(x = x, k = k, margin_weight = default_margin_weight),
-                                     lrs_args[intersect(names(lrs_args), "min_size")]))
+                                     lrs_args[intersect(names(lrs_args), c("min_size", "seed", "standardize", "directions", "n_pc", "n_random"))]))
         list(cluster = f$cluster, predict = function(nx) predict(f, nx))
       },
       LRS_Lloyd = {
         f <- do.call(fit_recursive_linear, c(list(x = x, k = k), lrs_args))
         km <- refine_with_kmeans(f, x)
-        if (is.null(km)) lrs_wrap(f) else center_wrap(km$cluster, km$centers)
+        if (is.null(km)) experiment_lrs_wrap(f) else
+          list(cluster = km$cluster, predict = function(nx)
+            experiment_nearest_center(model_space(f, nx), km$centers))
       },
       kmeans_1start = {
         km <- kmeans(x, k, nstart = 1L, iter.max = 100L)
-        center_wrap(km$cluster, km$centers)
+        experiment_center_wrap(km$cluster, km$centers)
       },
       kmeans_pp = {
         km <- kmeans_plus_plus(x, k, starts)
-        if (is.null(km)) NULL else center_wrap(km$cluster, km$centers)
+        if (is.null(km)) NULL else experiment_center_wrap(km$cluster, km$centers)
       },
       bisecting = {
         f <- fit_bisecting_kmeans(x, k, starts)
-        center_wrap(f$cluster, f$centers)
+        experiment_center_wrap(f$cluster, f$centers)
       },
       ward = {
         cl <- cutree(hclust(dist(x), method = "ward.D2"), k = k)
         ctr <- do.call(rbind, lapply(seq_len(k), function(j) {
           colMeans(x[cl == j, , drop = FALSE])
         }))
-        center_wrap(cl, ctr)
+        experiment_center_wrap(cl, ctr)
       },
-      fit_external(name, x, k))
+      NULL)
   }), error = function(e) {
     if (stop_on_error) stop(e)
     .lrs_env$errors[[name]] <- conditionMessage(e)
     NULL
   })
-  if (!is.null(out)) {
-    out$seconds <- proc.time()[["elapsed"]] - t0
-  } else if (is.null(.lrs_env$errors[[name]])) {
-    .lrs_env$errors[[name]] <- "returned NULL (unknown method name, missing package or no valid fit)"
-  }
+  if (!is.null(out)) out$seconds <- proc.time()[["elapsed"]] - t0
   out
 }
 
@@ -156,15 +150,18 @@ evaluate_methods <- function(data, methods, starts, lrs_args, train_frac = 0.5) 
       return(data.frame(method = m, achieved_k = NA_integer_, within_ss = NA_real_,
                         silhouette = NA_real_, davies_bouldin = NA_real_, ari = NA_real_,
                         nmi = NA_real_, test_ari = NA_real_, seconds = NA_real_,
-                        signal_weight = NA_real_, noise_frac = NA_real_))
+                        signal_weight = NA_real_))
     }
     ev <- evaluate_clustering(xtr, fit$cluster, ytr)
-    test_ari <- tryCatch(adjusted_rand(yte, fit$predict(xte)), error = function(e) NA_real_)
+    test_ari <- tryCatch(adjusted_rand(yte, fit$predict(xte)), error = function(e) {
+      .lrs_env$errors[[m]] <- paste("prediction", conditionMessage(e))
+      warning(m, " prediction failed - ", conditionMessage(e))
+      NA_real_
+    })
     data.frame(method = m, achieved_k = ev$k, within_ss = ev$within_ss,
                silhouette = ev$silhouette, davies_bouldin = ev$davies_bouldin,
                ari = ev$ari, nmi = ev$nmi, test_ari = test_ari, seconds = fit$seconds,
-               signal_weight = if (is.null(fit$signal_weight)) NA_real_ else fit$signal_weight,
-               noise_frac = if (is.null(fit$noise_frac)) NA_real_ else fit$noise_frac)
+               signal_weight = if (is.null(fit$signal_weight)) NA_real_ else fit$signal_weight)
   })
   res <- do.call(rbind, rows)
   best <- suppressWarnings(min(res$within_ss, na.rm = TRUE))
@@ -312,13 +309,11 @@ svm_tradeoff_study <- function(scenario = "overlap", p_values = c(2L, 10L), k = 
   for (p in p_values) for (r in seq_len(reps)) {
     d <- gen_data(scenario, n, p, k)
     seed <- sample.int(1e6, 1L)
-    set.seed(seed)
-    base <- fit_recursive_linear(d$x, k, min_size = min_size)
+    base <- fit_recursive_linear(d$x, k, min_size = min_size, seed = seed)
     base_margin <- mean(base$split_history$margin)
     for (tol in tolerances) {
-      set.seed(seed)   # identical random directions for a clean comparison
       f <- fit_recursive_linear(d$x, k, min_size = min_size, svm = TRUE,
-                                svm_tol = tol, svm_cost = cost)
+                                svm_tol = tol, svm_cost = cost, seed = seed)
       rows[[length(rows) + 1L]] <- data.frame(
         scenario = scenario, p = p, rep = r, svm_tol = tol,
         wss_increase_pct = 100 * (f$tot.withinss - base$tot.withinss) / base$tot.withinss,
@@ -499,11 +494,12 @@ plot_scenario_gallery <- function(file, k = 4L, n = 200L) {
 
 # Run every method once on a small dataset and print the real error, if any.
 # Use this whenever check_methods_worked() reports failures.
-diagnose_methods <- function(k = 3L, methods = default_methods()) {
-  set.seed(1)
+diagnose_methods <- function(k = 3L) {
+  restore <- local_seed(1L)
+  on.exit(restore())
   d <- gen_data("separated", 120L, 2L, k)
   cat("kmeans_ok defined (fixed code loaded):", exists("kmeans_ok"), "\n")
-  for (m in methods) {
+  for (m in default_methods()) {
     msg <- tryCatch({
       fit <- fit_method(m, d$x, d$k, 10L, list(min_size = 3L), stop_on_error = TRUE)
       if (is.null(fit)) "returned NULL (no valid result)"
@@ -559,7 +555,7 @@ kmeans_silhouette_k <- function(x, k_max) {
 select_k_study <- function(scenarios = c("separated", "overlap", "unequal_size", "elongated", "bands"),
                            k_true = c(2L, 3L, 4L, 5L), p = 2L, n = 240L, reps = 10L,
                            k_max = 8L, B = 15L, lrs_args = list(min_size = 3L)) {
-  safe <- function(expr) tryCatch(expr, error = function(e) NA_integer_)
+  safe <- function(expr) tryCatch(expr, error = function(e) { warning(conditionMessage(e)); NA_integer_ })
   rows <- list()
   for (sc in scenarios) for (kt in k_true) for (r in seq_len(reps)) {
     x <- gen_data(sc, n, p, kt)$x
@@ -578,7 +574,8 @@ select_k_study <- function(scenarios = c("separated", "overlap", "unequal_size",
 
 run_full_study <- function(quick = TRUE, output_dir = "lrs_study", seed = 2024L) {
   dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
-  set.seed(seed)
+  restore <- local_seed(seed)
+  on.exit(restore())
   cfg <- if (quick) {
     list(scenarios = c("separated", "overlap", "unequal_size", "elongated", "bands", "moons"),
          p = c(2L, 10L), k = c(3L, 4L), n = 240L, reps = 5L,
@@ -681,8 +678,3 @@ run_full_study <- function(quick = TRUE, output_dir = "lrs_study", seed = 2024L)
                  highdim = highdim, select_k = kstudy))
 }
 
-if (sys.nframe() == 0L) {
-  args <- commandArgs(trailingOnly = TRUE)
-  if ("--full" %in% args) run_full_study(quick = FALSE)
-  else if ("--quick" %in% args || length(args) == 0L) run_full_study(quick = TRUE)
-}

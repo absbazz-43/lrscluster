@@ -30,7 +30,7 @@ explain_splits <- function(fit, digits = 3L, max_terms = 4L) {
       thr <- thr + sum(w * fit$scaling$center / fit$scaling$scale)
       w <- w / fit$scaling$scale
     }
-    keep <- which(abs(w) > 1e-8)
+    keep <- which(w != 0)
     keep <- keep[order(abs(w[keep]), decreasing = TRUE)]
     shown <- keep[seq_len(min(max_terms, length(keep)))]
     coef_txt <- formatC(abs(w[shown]), digits = digits, format = "g")
@@ -60,7 +60,7 @@ explain_splits <- function(fit, digits = 3L, max_terms = 4L) {
 #' @export
 cluster_profile <- function(fit, x, type = c("means", "standardized")) {
   type <- match.arg(type)
-  x <- as_features(x)
+  x <- aligned_features(fit, x)
   labels <- fit$cluster
   if (nrow(x) != length(labels)) stop("x must be the data the model was fitted on.")
   ids <- sort(unique(labels))
@@ -82,8 +82,13 @@ cluster_profile <- function(fit, x, type = c("means", "standardized")) {
 #' @export
 summary.recursive_linear <- function(object, ...) {
   cat(sprintf("LRS fit with %d clusters; %.1f%% of the total variance lies between clusters.\n",
-              object$achieved_k, 100 * object$betweenss / object$totss))
+              object$achieved_k, 100 * variance_ratio(object$betweenss, object$totss)))
   cat("Cluster sizes:", paste(table(object$cluster), collapse = ", "), "\n\n")
+  if (!is.null(object$selection_table)) {
+    cat("Node decisions (NA p_value with draws > 0 means early stopping, see bounds)\n")
+    print(object$selection_table, row.names=FALSE, digits=4)
+    if (object$cap_reached) cat("Candidate branches remain at the cluster limit.\n")
+  }
   rules <- explain_splits(object)
   if (nrow(rules)) {
     cat("Split rules, in the order they were made (a point goes LEFT when the rule is TRUE):\n")
@@ -100,7 +105,7 @@ summary.recursive_linear <- function(object, ...) {
 #' Standardises the data, optionally chooses the number of clusters, fits LRS, and prints the
 #' split rules, a cluster profile, quality metrics and plain-language warnings.
 #' @param x Numeric matrix or data frame (no missing values).
-#' @param k Number of clusters; `NULL` (default) chooses k with the silhouette criterion.
+#' @param k Integer, "auto" for recursive tests, or NULL for silhouette.
 #' @param k_max Largest k considered when `k` is `NULL`.
 #' @param truth Optional true labels, used only to report ARI and NMI.
 #' @param standardize Put all features on the same scale first (recommended).
@@ -116,29 +121,38 @@ summary.recursive_linear <- function(object, ...) {
 #' @export
 lrs_report <- function(x, k = NULL, k_max = 8L, truth = NULL, standardize = TRUE,
                        min_size = NULL, margin_weight = 0, verbose = TRUE, ...) {
-  x <- as_features(x)
-  n <- nrow(x)
-  if (is.null(min_size)) min_size <- max(3L, as.integer(floor(0.02 * n)))
-  sds <- apply(x, 2L, sd)
-  sds[!is.finite(sds) | sds == 0] <- 1
-  z <- if (standardize) sweep(sweep(x, 2L, colMeans(x), "-"), 2L, sds, "/") else x
+  n <- nrow(as_features(x))
+  automatic <- identical(k,"auto")
+  if (automatic && missing(margin_weight)) margin_weight <- 10
+  if (automatic && missing(standardize)) standardize <- FALSE
+  if (!automatic && is.null(min_size)) min_size <- min(n, max(3L, as.integer(floor(0.02 * n))))
   say <- function(...) if (verbose) cat(..., sep = "")
 
   selection <- NULL
-  if (is.null(k)) {
-    selection <- select_k(z, k_max = k_max, criterion = "silhouette", min_size = min_size,
-                          margin_weight = margin_weight, ...)
+  if (automatic) {
+    selection <- select_k(x,k_max,"auto",min_size=min_size,standardize=standardize,
+                          margin_weight=margin_weight,...)
     k <- selection$k
-    say("Chosen number of clusters: ", k,
-        " (highest average silhouette among k = 2..", selection$fit$achieved_k, ").\n\n")
+    fit <- selection$selected_fit
+    say("Selected ", k, " clusters by recursive testing.\n")
+  } else if (is.null(k)) {
+    selection <- select_k(x, k_max = k_max, criterion = "silhouette", min_size = min_size,
+                          standardize = standardize, margin_weight = margin_weight, ...)
+    k <- selection$k
+    fit <- selection$selected_fit
+    if (k == 1L) say("No valid silhouette partition. Returning one cluster.\n")
+    else say("Selected ", k, " clusters by mean silhouette.\n")
+  } else {
+    fit <- fit_recursive_linear(x, k, min_size = min_size, standardize = standardize,
+                                margin_weight = margin_weight, ...)
   }
-  fit <- fit_recursive_linear(x, k, min_size = min_size, standardize = standardize,
-                              margin_weight = margin_weight, ...)
+  z <- model_space(fit, x)
   rules <- explain_splits(fit)
   profile <- cluster_profile(fit, x, "standardized")
   metrics <- evaluate_clustering(z, fit$cluster, truth)
 
   notes <- character()
+  if (isTRUE(fit$cap_reached)) notes <- c(notes,"The cluster cap was reached. Check a larger k_max.")
   small <- which(table(fit$cluster) < 0.05 * n)
   if (length(small)) {
     notes <- c(notes, sprintf(paste0("Cluster(s) %s hold under 5%% of the data and may be ",
@@ -156,7 +170,7 @@ lrs_report <- function(x, k = NULL, k_max = 8L, truth = NULL, standardize = TRUE
 
   if (verbose) {
     cat(sprintf("LRS with %d clusters; %.1f%% of the variance lies between clusters.\n\n",
-                fit$achieved_k, 100 * fit$betweenss / fit$totss))
+                fit$achieved_k, 100 * variance_ratio(fit$betweenss, fit$totss)))
     cat("Split rules (a point goes LEFT when the rule is TRUE):\n")
     for (i in seq_len(nrow(rules))) {
       cat(sprintf("  %d. %s   [left %d / right %d]\n", rules$step[i], rules$rule[i],
@@ -168,6 +182,6 @@ lrs_report <- function(x, k = NULL, k_max = 8L, truth = NULL, standardize = TRUE
     print(metrics, row.names = FALSE, digits = 3)
     if (length(notes)) cat("\nNotes:\n", paste0("  - ", notes, "\n"), sep = "")
   }
-  invisible(list(k = k, fit = fit, rules = rules, profile = profile, metrics = metrics,
+  invisible(list(k = fit$achieved_k, requested_k = k, fit = fit, rules = rules, profile = profile, metrics = metrics,
                  selection = selection, notes = notes))
 }

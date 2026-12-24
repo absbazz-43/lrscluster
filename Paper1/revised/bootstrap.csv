@@ -1,0 +1,7 @@
+"scenario","bootstrap","rotation"
+"bands",16,14
+"correlated",20,20
+"G3",19,18
+"linear",19,19
+"normal",19,20
+"uniform",16,16

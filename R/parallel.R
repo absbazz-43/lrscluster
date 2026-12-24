@@ -7,7 +7,11 @@
 candidate_directions <- function(centered, directions, n_pc, n_random) {
   n <- nrow(centered)
   p <- ncol(centered)
+  if (!ncol(centered)) stop("No features available.")
+  if (p == 1L) return(matrix(1, 1L, 1L))
   candidates <- list()
+  if ("kmeans" %in% directions && n == 2L)
+    candidates$pair <- matrix(centered[1L, ] / sqrt(sum(centered[1L, ]^2)), ncol = 1L)
   if ("axes" %in% directions) candidates$axes <- diag(p)
   if ("pca" %in% directions && n_pc > 0L) {
     rank <- min(n_pc, p, n - 1L)
@@ -25,6 +29,7 @@ candidate_directions <- function(centered, directions, n_pc, n_random) {
     random <- matrix(rnorm(p * n_random), nrow = p)
     candidates$random <- sweep(random, 2L, sqrt(colSums(random^2)), "/")
   }
+  if (!length(candidates)) stop("No candidate directions available. Include axes or PCA.")
   normals <- do.call(cbind, candidates)
   normals[, colSums(normals^2) > 0, drop = FALSE]
 }
@@ -104,6 +109,8 @@ parallel_dp <- function(xc, normal, k, min_size, margin_weight, total_ss) {
 #' @param min_size Minimum number of points in each band.
 #' @param margin_weight 0 gives the pure within-variance objective; larger values reward gaps.
 #' @param angle_step Angle step in degrees for the 2D direction grid.
+#' @param seed Optional local random seed.
+#' @param standardize Scale to unit variance before fitting.
 #' @param max_n Largest number of observations allowed (memory is O(n^2)).
 #' @return An object of class `"lrs_parallel"` with `cluster`, `centers`, `normal`, `origin`,
 #'   `thresholds` and the within/between sums of squares. Use `predict()` for new data.
@@ -115,7 +122,17 @@ parallel_dp <- function(xc, normal, k, min_size, margin_weight, total_ss) {
 #' @export
 lrs_parallel <- function(x, k, min_size = 3L, margin_weight = 0,
                          directions = c("axes", "pca", "kmeans", "random"),
-                         n_pc = 5L, n_random = 32L, angle_step = 2, max_n = 2000L) {
+                         n_pc = 5L, n_random = 32L, angle_step = 2, max_n = 2000L,
+                         seed = NULL, standardize = FALSE) {
+  restore <- local_seed(seed)
+  on.exit(restore())
+  named_input <- !is.null(colnames(x))
+  check_flag(standardize, "standardize")
+  finite_number(margin_weight, "margin_weight")
+  finite_number(angle_step, "angle_step")
+  if (angle_step <= 0 || angle_step >= 180) stop("angle_step must be in (0, 180).")
+  max_n <- positive_integer(max_n, "max_n")
+  scaling <- NULL
   x <- as_features(x)
   k <- positive_integer(k, "k")
   min_size <- positive_integer(min_size, "min_size")
@@ -127,8 +144,13 @@ lrs_parallel <- function(x, k, min_size = 3L, margin_weight = 0,
   n <- nrow(x)
   p <- ncol(x)
   if (k > n) stop("k cannot exceed the number of observations.")
-  if (k * min_size > n) stop("k * min_size cannot exceed the number of observations.")
+  if (k > n %/% min_size) stop("k * min_size cannot exceed the number of observations.")
   if (n > max_n) stop("n exceeds max_n; subsample or use fit_recursive_linear().")
+  if (p != 2L) validate_directions(directions, n_pc, n_random)
+  if (standardize) {
+    scaling <- make_scaling(x)
+    x <- sweep(sweep(x, 2L, scaling$center), 2L, scaling$scale, "/")
+  }
   origin <- colMeans(x)
   xc <- sweep(x, 2L, origin, "-")
   total_ss <- sum(xc^2)
@@ -155,7 +177,7 @@ lrs_parallel <- function(x, k, min_size = 3L, margin_weight = 0,
                  thresholds = best$thresholds, tot.withinss = wss, betweenss = total_ss - wss,
                  totss = total_ss, objective = best$objective, achieved_k = k,
                  requested_k = k, margin_weight = margin_weight, min_size = min_size,
-                 feature_names = colnames(x)),
+                 named_input = named_input, scaling = scaling, feature_names = colnames(x)),
             class = "lrs_parallel")
 }
 
@@ -166,10 +188,7 @@ lrs_parallel <- function(x, k, min_size = 3L, margin_weight = 0,
 #' @return Integer vector of cluster labels.
 #' @export
 predict.lrs_parallel <- function(object, newdata, ...) {
-  x <- as_features(newdata)
-  if (ncol(x) != length(object$origin)) {
-    stop("newdata must have the same number of features as the fitted data.")
-  }
+  x <- model_space(object, newdata)
   proj <- drop(sweep(x, 2L, object$origin, "-") %*% object$normal)
   findInterval(proj, object$thresholds, left.open = TRUE) + 1L
 }

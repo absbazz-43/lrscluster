@@ -1,0 +1,11 @@
+R version 4.5.0 (2025-04-11) 
+PASS  Feature alignment, label stability, validation and local seeds
+PASS  Capacity retry, constant data, tiny data and invalid gap settings
+PASS  Consistent selection, gap reference scaling and report tree
+PASS  Exact row counts across 10 scenarios and 6 design shapes
+PASS  Blockwise silhouette versus independent distances, agreement metrics and Lloyd refinement
+PASS  60 randomized trees and 240 partition checks. SVM enabled = TRUE 
+PASS  20 exhaustive two-group checks and 20 exhaustive parallel-band checks
+LRS              OK
+PASS  Study integration, smoke-test RNG, logged errors and both simulation grids
+All applicable tests passed.

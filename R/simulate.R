@@ -16,7 +16,14 @@
 #' dim(d$x)
 #' @export
 simulate_clusters <- function(scenario, n = 200L, p = 2L, k = 4L) {
-  if (p < 2L) stop("p must be >= 2.")
+  scenario <- match.arg(scenario, c("moons", "rings", "bands", "separated", "overlap",
+      "weak", "unequal_size", "unequal_var", "elongated", "rotated"))
+  n <- positive_integer(n, "n", 2L)
+  p <- positive_integer(p, "p", 2L)
+  if (!scenario %in% c("moons", "rings")) {
+    k <- positive_integer(k, "k", 2L)
+    if (k > n) stop("k cannot exceed n.")
+  }
   if (scenario %in% c("moons", "rings")) {
     n1 <- n %/% 2L
     n2 <- n - n1
@@ -49,7 +56,7 @@ simulate_clusters <- function(scenario, n = 200L, p = 2L, k = 4L) {
   }
   radius <- switch(scenario, separated = 7, overlap = 3.5, weak = 2.5, 5)
   weights <- if (scenario == "unequal_size") 2^(-(seq_len(k) - 1L)) else rep(1, k)
-  sizes <- pmax(5L, as.integer(round(n * weights / sum(weights))))
+  sizes <- allocate_sizes(n, weights, 5L)
   sds <- if (scenario == "unequal_var") seq(0.5, 2, length.out = k) else rep(1, k)
   angles <- 2 * pi * (seq_len(k) - 1L) / k
   centers <- radius * cbind(cos(angles), sin(angles))

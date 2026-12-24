@@ -1,18 +1,15 @@
 Package: lrsclust
 Type: Package
-Title: Clustering by Linear Recursive Splitting
-Version: 0.1.0
-Authors@R: person("First", "Last", email = "you@example.com", role = c("aut", "cre"))
-Description: Clusters data by recursively splitting it with hyperplanes chosen to
-    reduce within-cluster variance, with optional margin-aware scoring, support
-    vector machine boundary refinement and sparse splits. Provides deterministic
-    low-dimensional fits, out-of-sample prediction through explicit linear rules,
-    clustering quality metrics and simulation scenarios for benchmarking.
-License: MIT + file LICENSE
+Title: Linear Recursive Splitting for Interpretable Clustering
+Version: 0.0.0.9001
+Author: Bishal Sarker
+Description: Fits recursive hyperplane partitions with optional projected gap
+    scoring, sparse directions and linear support vector refinement. Also fits
+    parallel bands by dynamic programming, evaluates nested partitions and
+    supports recursive Monte Carlo stopping.
+License: All rights reserved
 Encoding: UTF-8
-Depends: R (>= 4.0.0)
-Imports: stats, graphics
-Suggests: e1071, testthat (>= 3.0.0), knitr, rmarkdown
-Config/testthat/edition: 3
-VignetteBuilder: knitr
-RoxygenNote: 7.3.1
+Depends: R (>= 4.1.0)
+Imports: stats, graphics, grDevices, utils
+Suggests: e1071
+Roxygen: list(markdown = TRUE)

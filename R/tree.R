@@ -3,10 +3,13 @@
 # ----------------------------- tree growing ----------------------------------
 
 # Best-first divisive tree: always split the leaf whose best split gains most.
-grow_divisive_tree <- function(x, k, split_rule) {
+grow_divisive_tree <- function(x, k, split_rule, pass_id = FALSE) {
+  propose <- function(group, id) {
+    if (pass_id) split_rule(group, id) else split_rule(group)
+  }
   root <- seq_len(nrow(x))
   members <- list(root)
-  candidates <- list(if (k > 1L) split_rule(x) else NULL)
+  candidates <- list(if (k > 1L) propose(x, 1L) else NULL)
   active <- 1L
   nodes <- vector("list", 2L * k - 1L)
   parent_of <- integer(2L * k - 1L)
@@ -33,8 +36,8 @@ grow_divisive_tree <- function(x, k, split_rule) {
     parent_of[children] <- parent
     side_of[children] <- 1:2
     if (length(active) + 1L < k) {
-      candidates[children] <- list(split_rule(x[left, , drop = FALSE]),
-                                   split_rule(x[right, , drop = FALSE]))
+      candidates[children] <- list(propose(x[left, , drop = FALSE], children[1L]),
+                                   propose(x[right, , drop = FALSE], children[2L]))
     }
     candidates[parent] <- list(NULL)
 

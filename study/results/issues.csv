@@ -1,0 +1,2 @@
+"id","group","level","n","p","k","rep","method","k_found","ari","nmi","test_ari","silhouette","db_index","seconds","noise","raw_ari","tuning","warning","error"
+40,"geometry","rings",160,2,2,29,"spectral",,,,,,,,,,,"","NA/NaN/Inf in foreign function call (arg 1)"

@@ -1,0 +1,3 @@
+"step","node","rule","left_size","right_size","variance_gain","margin","features_used"
+1,1,"0.566*Petal.Length <= 1.388",50,100,375.12070640141,0.623124172038029,1
+2,3,"- 1.26*Sepal.Width - 0.772*Sepal.Length - 0.518*Petal.Width - 0.207*Petal.Length <= -10.4",47,53,81.9909338812381,0.0491500770884875,4

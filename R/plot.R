@@ -24,12 +24,10 @@ reaches_node <- function(fit, x, id) {
 #' @return `fit`, invisibly.
 #' @export
 plot_recursive_linear <- function(fit, x, truth = NULL, main = NULL, show_labels = TRUE) {
-  x <- as_features(x)
-  if (ncol(x) != 2L) stop("plot_recursive_linear needs exactly two features.")
-  if (!is.null(fit$scaling)) {
-    z <- sweep(sweep(x, 2L, fit$scaling$center, "-"), 2L, fit$scaling$scale, "/")
-  } else z <- x
-  cl <- fit$cluster
+  z <- model_space(fit, x)
+  if (ncol(z) != 2L) stop("plot_recursive_linear needs exactly two features.")
+  cl <- predict(fit, x)
+  if (!is.null(truth) && length(truth) != nrow(z)) stop("Supply one label per row.")
   pch <- if (is.null(truth)) 19 else 15 + as.integer(factor(truth)) %% 10
   rng <- apply(z, 2L, range)
   pad <- 0.05 * (rng[2L, ] - rng[1L, ])
@@ -37,7 +35,9 @@ plot_recursive_linear <- function(fit, x, truth = NULL, main = NULL, show_labels
     main <- sprintf("Linear recursive splitting (k = %d%s)", fit$achieved_k,
                     if (isTRUE(fit$svm)) ", SVM-refined" else "")
   }
-  plot(z, col = cl + 1L, pch = pch, xlab = "x1", ylab = "x2", main = main,
+  axes <- colnames(z)
+  if (!is.null(fit$scaling)) axes <- paste(axes, "(standardized)")
+  plot(z, col = cl + 1L, pch = pch, xlab = axes[1L], ylab = axes[2L], main = main,
        xlim = rng[, 1L] + c(-1, 1) * pad[1L], ylim = rng[, 2L] + c(-1, 1) * pad[2L])
   reach_span <- sqrt(sum((rng[2L, ] - rng[1L, ])^2))
   s <- seq(-reach_span, reach_span, length.out = 600L)
